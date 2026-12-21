@@ -23,6 +23,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
+      - name: Select repository object format
+        shell: bash
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
         with:
           # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
@@ -52,6 +58,12 @@ jobs:
     name: Windows Chromium smoke
     runs-on: windows-latest
     steps:
+      - name: Select repository object format
+        shell: bash
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
         with:
           # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
