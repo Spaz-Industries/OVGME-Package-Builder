@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# OVGME builder runtime and quality artifacts
+/coverage.json
+/projects/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+/playwright-report/
+/test-results/

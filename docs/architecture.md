@@ -1,0 +1,56 @@
+# Architecture and engineering decisions
+
+## ADR-001 — Modular monolith, dependency inversion
+
+**Accepted:** Python 3.12, Flask app factory, SQLite persistence, Bootstrap 5 and lightweight JavaScript planned for the editor. A single deployable application is appropriate until there is demonstrated need for separate services. The core uses the Python standard library where practical.
+
+```mermaid
+flowchart LR
+  Web[Flask / templates / REST adapter] --> App[Application use cases]
+  App --> Domain[Domain policies and ports]
+  Infra[SQLite / storage / ZIP adapters] --> Domain
+  Root[Composition root] --> Web
+  Root --> Infra
+```
+
+| Layer | Responsibility | Must not depend on |
+|---|---|---|
+| Domain | Project metadata, relative paths, target profile, format policies and invariants | Flask, SQLite, filesystem, web UI |
+| Application | Create/duplicate/edit/import/export/validate use cases; orchestrate transactions using ports | Flask, concrete storage adapters |
+| Infrastructure | SQLite repositories, staged filesystem storage, ZIP readers/writers, adapters implementing ports | HTTP routes, templates |
+| Web | Request/response translation, authorization, input validation, upload/download streaming, templates | Direct SQLite or ZIP manipulation |
+
+The app factory composes concrete adapters and registers blueprints. Start simple; introduce interfaces at actual I/O/use-case boundaries rather than abstracting every class. Put package rules in one module/service shared by import, export, validation and preview. No web-only implementation of format policies.
+
+## Proposed package layout
+
+```text
+src/ovgme_builder/
+  __init__.py          # composition root / app factory
+  web.py               # initial HTTP adapter; split into web/ as routes grow
+  domain/              # entities, path/format rules, ports
+  application/         # project and package use cases
+  infrastructure/      # SQLite, filesystem, ZIP adapters
+  templates/           # HTML
+  static/              # Bootstrap, CSS, JS (later)
+tests/                # unit, integration and browser tests
+scripts/              # repository quality tooling
+docs/                 # ADRs, requirements, format and roadmap
+instance/             # gitignored local application state
+```
+
+Only the app factory and HTTP scaffold exist in Phase 0. Do not create empty abstractions merely to match the proposed layout.
+
+## ADR-002 — Destination profiles and storage
+
+Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is `saved_games` or `installation`; it is not ZIP metadata. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. Versioned migrations will be introduced with SQLite persistence.
+
+## ADR-003 — Deployment and security boundary
+
+Local mode defaults to loopback; production Windows uses Waitress; Linux hosted mode uses Gunicorn behind HTTPS/reverse proxy, container-compatible persistent volumes. Use explicit deployment configuration; never enable debug in deployment. Hosted mode is blocked until R9 controls are implemented and tested. No unauthenticated network mode for uploads. Use secure defaults even locally (CSRF, safe names, bounded sizes). Do not serve uploaded files as executable content or trust client MIME types. Avoid logging archive contents, secrets, or personal paths.
+
+Threats: path traversal (including drive/UNC and mixed separators), symlinks/hardlinks/reparse points, alternate data streams, reserved device names, case-insensitive collisions, file/directory conflicts, malformed/oversized archives, decompression bombs, CSRF, XSS in metadata, unauthorized project access, cross-user overwrite, disk exhaustion, race conditions. Use strict path policy before any filesystem write; resolve against controlled storage, prevent link traversal, reject malformed entries and stream with cumulative limits. Entire import fails atomically on invalid contents. Test malicious synthetic fixtures. Users must choose whether to overwrite their own files; never overwrite server or DCS installation files.
+
+## ADR-004 — Engineering gates
+
+Tests first (red-green-refactor). Use pytest including integration tests; coverage.py records executable lines and branches. Independent thresholds of 80% each (not a combined coverage metric). Per-function CRAP = CC² × (1 − line-coverage fraction)³ + CC, where CC is Radon cyclomatic complexity. `scripts/check_quality.py` fails on an over-50 score and missing per-function coverage; it uses coverage.py function regions and start lines to associate each definition with its line coverage. Duplicate function definitions with ambiguous/missing regions fail closed; refine the region mapping if unusual constructs are needed. Module-level control flow remains covered by line/branch gates. Exclusions require explicit review, not a shortcut to passing coverage. Gate tooling itself has focused tests; app coverage measures production package code only. Every PR must pass Ruff, strict mypy, coverage, CRAP, wheel build and browser smoke. No real release or deployment in Phase 0.
