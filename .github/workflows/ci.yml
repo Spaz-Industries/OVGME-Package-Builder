@@ -25,8 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Test the immutable PR head; pushes to main test the pushed commit.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -54,8 +54,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Test the immutable PR head; pushes to main test the pushed commit.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
