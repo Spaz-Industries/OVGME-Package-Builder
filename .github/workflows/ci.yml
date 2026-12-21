@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Select repository object format
+        shell: bash
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e '.[dev]'
+      - run: python -m ruff check .
+      - run: python -m ruff format --check .
+      - run: python -m mypy
+      - run: python -m pytest -m 'not browser' --cov --cov-report=term-missing --cov-report=json:coverage.json --cov-report=xml:coverage.xml
+      - run: python scripts/check_quality.py
+      - run: python -m pip wheel --no-deps --wheel-dir dist .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-${{ matrix.os }}
+          path: |
+            coverage.json
+            coverage.xml
+          if-no-files-found: warn
+  browser-smoke:
+    name: Windows Chromium smoke
+    runs-on: windows-latest
+    steps:
+      - name: Select repository object format
+        shell: bash
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev]'
+      - run: python -m playwright install chromium
+      - run: python -m pytest -m browser

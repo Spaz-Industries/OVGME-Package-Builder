@@ -1,0 +1,31 @@
+# Product requirements
+
+## Scope
+
+A browser-based package authoring utility for DCS World mod developers and users. Local and hosted deployments share domain/application logic. The package format is independent of the target profile; a package is prepared for exactly one OvGME configuration and never installs directly into DCS.
+
+| ID | Requirement | Acceptance criteria |
+|---|---|---|
+| R1 | Project management | Create, list, edit, persist, duplicate and delete projects; metadata includes name, version, author, description and one explicit target profile. A duplicate has independent files and identity. Confirm destructive operations. |
+| R2 | File management | Upload individual files and folder trees, preserve relative paths, drag and drop, create/rename/delete folders and files, navigate a live tree and preview package paths. No silent overwrites. |
+| R3 | Build | Validate, display errors/warnings, generate standard ZIP with matching archive/container names and optional root metadata; download without changing the source project. |
+| R4 | Import | Validate an existing OvGME ZIP before extraction, load metadata and payload, let users edit and rebuild. Unsupported archives fail with actionable errors; repair is a separate feature. |
+| R5 | Profiles | Support Saved Games and installation-directory projects. User explicitly chooses the root; paths are always relative to it. No local machine path embedded in ZIP. |
+| R6 | Advanced UI | Dashboard; three-panel editor (tree, workspace, properties); resizable panes; accessible keyboard navigation; drag/drop alternative picker; progress, validation and preview; light/dark themes. |
+| R7 | Persistence | SQLite stores project IDs/metadata and revisions; file payloads remain in isolated storage. Atomic operations, restart persistence, safe cleanup. |
+| R8 | Local mode | Windows-first loopback server, no account required; local data stays local and uploads are bounded. Linux/macOS development supported. |
+| R9 | Hosted mode | Authentication, authorization, workspace isolation, CSRF protection, quotas, HTTPS, audit/cleanup, concurrent edit handling and production WSGI deployment required before exposure to users. |
+| R10 | Large mods | Stream uploads and builds to disk; bounded memory; configurable caps on upload/archive bytes, entry count, expanded size, compression ratio and storage usage; progress and cancellation. |
+| R11 | Security | Treat archives, paths, files, metadata as untrusted. Reject traversal, malicious links, unsafe Windows names, duplicates/collisions, unsupported encryption, corrupt archives and excessive expansion. Never execute user files. Enforce checks at service boundary, not just in UI. |
+
+## Non-goals for initial release
+
+Direct installation, enabling/disabling or backing up mods in DCS; repository XML distribution; DCS integrity-check workarounds; scanning arbitrary host directories; client-side execution of mod scripts; package signing. Package comparison, templates and batch generation are future work.
+
+## Phase 0 acceptance
+
+- Document format with source, target profile semantics and unresolved client-compatibility checks.
+- Establish Python 3.12 Flask factory, minimal bootable app, project config and test layout.
+- Establish TDD and independent 80% line/80% branch/50 CRAP gates; CI on Windows and Linux; browser smoke on Windows.
+- Document dependency direction, threat model, acceptance tests and implementation backlog.
+- No production exporter or hosted service until Phase 1+ controls and client testing are complete.
