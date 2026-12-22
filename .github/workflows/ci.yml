@@ -122,6 +122,31 @@ jobs:
             coverage.json
             coverage.xml
           if-no-files-found: warn
+      - name: Build Windows desktop distributables
+        if: runner.os == 'Windows'
+        env:
+          INNO_SETUP_ISCC: ${{ vars.INNO_SETUP_ISCC }}
+          HOSTED_BUILD: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || github.actor == 'dependabot[bot]' }}
+        run: |
+          python -m pip install -e '.[desktop,build]'
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop build dependencies failed to install.' }
+          if ($env:HOSTED_BUILD -eq 'true') {
+            # A self-hosted compiler setting must not be used on a disposable PR runner.
+            $env:INNO_SETUP_ISCC = ''
+            .\scripts\build_windows.ps1 -TestInstaller
+          } else {
+            .\scripts\build_windows.ps1
+          }
+      - name: Upload Windows desktop packages
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovgme-windows-x64
+          path: |
+            dist/release/*.zip
+            dist/release/*.exe
+            dist/release/SHA256SUMS.txt
+          if-no-files-found: error
       - name: Clean isolated Python environment (Linux)
         if: always() && runner.os == 'Linux'
         run: rm -rf -- .venv

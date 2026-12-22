@@ -2,7 +2,24 @@
 
 A modular Python/Flask web application for building OvGME-compatible ZIP archives for any application with a configured OvGME destination directory. One package engine serves generic software and games, with convenient DCS World and Microsoft Flight Simulator presets. This is an independent tool, not affiliated with OvGME or any game developer.
 
-**Status:** Phase 3 follow-up — Local dashboard, package editor, legacy archive library and journaled local mod deployment. Real OvGME client interoperability and hosted deployment verification remain open.
+**Status:** Phase 4A — Standalone Windows desktop application, preserving the local dashboard, package editor, legacy archive library and journaled deployment. Windows interactive acceptance and real OvGME-client interoperability remain open; hosted deployment is Phase 4B.
+
+## Windows desktop application
+
+The Windows build produces a portable application ZIP and a per-user Setup EXE.
+No separate Python installation or manually started Flask server is needed. The
+desktop window uses Microsoft Edge WebView2; if it is unavailable the app opens
+the default browser instead. The local server chooses an available loopback port.
+
+**Existing Flask users:** before launching the desktop app for the first time,
+stop the Flask server, back up the entire existing project data root (including
+deployment journals and original-file backups), then launch with
+`--adopt-workspace "C:\path\to\instance\projects"`. Do not create a fresh desktop
+workspace first. Adoption reuses the existing workspace in place; it does not
+copy or move payloads or backups.
+
+See [Windows desktop setup, builds and acceptance checklist](docs/windows-desktop.md)
+for full instructions, artifact locations, fallback mode and data retention.
 
 ## Development setup
 
@@ -23,8 +40,9 @@ python -m flask --app ovgme_builder run --host 127.0.0.1 --port 5001
 ```
 Visit http://127.0.0.1:5001/ in that case.
 
-The Phase 3 editor is local-only. Do not expose the Flask development server to a
-network; hosted authentication, per-user isolation, quotas and deployment are Phase 4.
+The editor and Phase 4A desktop application are local-only. Do not expose the Flask
+development server to a network; hosted authentication, per-user isolation, quotas
+and deployment are Phase 4B.
 
 ## Using the editor
 
@@ -145,7 +163,7 @@ python -m playwright install chromium
 python -m pytest -m browser
 ```
 
-GitHub Actions runs separate line coverage (80% minimum), branch coverage (80% minimum), maximum per-function CRAP (50), linting, formatting, strict typing and wheel builds on Ubuntu and Windows. A Chromium smoke job runs on Windows. Branch coverage of code with no branches is vacuously 100%; it is not evidence of exercising conditional paths. Coverage JSON/XML are retained as CI artifacts.
+GitHub Actions runs separate line coverage (80% minimum), branch coverage (80% minimum), maximum per-function CRAP (50), linting, formatting, strict typing and wheel builds on Ubuntu and Windows. A Chromium smoke job runs on GitHub-hosted Windows. Windows quality jobs also build the portable ZIP and Setup EXE, smoke-test the frozen app and publish the `ovgme-windows-x64` artifact; hosted jobs additionally test silent installation and uninstallation. Branch coverage of code with no branches is vacuously 100%; it is not evidence of exercising conditional paths. Coverage JSON/XML are retained as CI artifacts.
 
 ## Package engine (Python API)
 
@@ -204,7 +222,7 @@ cleans abandoned snapshots on restart. The application directory is private stor
 not a folder to edit manually. Back up the entire data root while the app is stopped.
 
 The browser editor uses the same local service and atomic batch-edit operations.
-Phase 4 must address hosted authorization, storage quotas and production deployment. See [ADR-006](docs/architecture.md#adr-006--phase-2-project-transactions).
+Phase 4B must address hosted authorization, storage quotas and production deployment. See [ADR-006](docs/architecture.md#adr-006--phase-2-project-transactions).
 
 ## Design and roadmap
 

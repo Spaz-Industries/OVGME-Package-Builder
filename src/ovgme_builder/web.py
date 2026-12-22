@@ -327,6 +327,20 @@ def undeploy(project_id: UUID) -> ResponseReturnValue:
     return cast(Response, redirect(url_for("web.home"), code=303))
 
 
+@bp.post("/desktop/exit")
+def desktop_exit() -> ResponseReturnValue:
+    # The ordinary Flask application has no process shutdown endpoint.
+    from ovgme_builder.desktop_server import DesktopLifecycle
+
+    lifecycle = current_app.extensions.get("ovgme_desktop_lifecycle")
+    if not isinstance(lifecycle, DesktopLifecycle):
+        abort(404)
+    _confirm("Confirm exit before continuing.")
+    if not lifecycle.request_close(from_request=True):
+        raise RevisionConflict("An operation is still running. Wait for it or cancel safely.")
+    return render_template("desktop_exit.html")
+
+
 @bp.get("/health")
 def health() -> Response:
     return jsonify(status="ok")

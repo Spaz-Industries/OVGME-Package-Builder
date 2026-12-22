@@ -8,7 +8,8 @@
 | 3 Advanced web editor | Bootstrap dashboard, file tree/workspace/properties, drag/drop, live preview/validation and download | End-to-end create/upload/edit/build/download smoke; keyboard, accessibility and large-file UX. |
 | 3 follow-up — Universal packages | Generic/custom default, DCS and MSFS presets, project-only destination references, migration | Existing project data survives v1 migration; all presets share the same relative archive rules; custom references stay outside ZIP. |
 | 3 follow-up — Local mod management | Journaled Deploy/Remove, legacy ZIP library and File/Help menu | Restore backups, refuse conflicts, retain state across restart, import without touching originals. |
-| 4 Deployment | Waitress local, container/Gunicorn hosted, auth, quota and isolation | Windows install/run smoke; hosted security and deployment tests; release assets. |
+| 4A Windows desktop | Single-instance launcher, WebView2, Waitress loopback, persistent workspace adoption, PyInstaller and per-user Inno Setup | Frozen HTTP smoke; hosted installer/uninstaller smoke; interactive Windows acceptance and existing-workspace recovery. |
+| 4B Hosted deployment | Container/Gunicorn, auth, quota and per-user isolation | Hosted security and deployment tests; hosted release assets. |
 | 5 Advanced | Templates, version history, package repair/comparison/conflicts, batch | Feature-specific acceptance tests; no regression of core package rules. |
 
 ## Phase 1 test-first strategy
@@ -38,6 +39,20 @@
   upload, drag/drop, rename, delete, save metadata, theme/resize, download ZIP, duplicate,
   delete and re-import. Check mobile width and generated archive bytes.
 - Hosted smoke continues on Windows, independently of the self-hosted main quality jobs.
+
+## Phase 4A test-first strategy
+
+- Validate first-launch workspace selection, atomic settings, adoption of a prior
+  deployed project with original backups intact, refusal to switch workspaces,
+  and single-instance locking.
+- Verify loopback binding, occupied-port fallback, Host/CSRF protection, large
+  request limit parity, safe exit while requests or deployment jobs are active,
+  and actual local HTTP rendering from the executable.
+- Build and test a portable Windows executable and per-user installer. Hosted
+  Windows tests install, smoke and uninstall in a disposable directory.
+- Complete the [Windows desktop acceptance checklist](windows-desktop.md) on
+  Windows 11, including WebView2 uploads/downloads, safe cancellation,
+  existing-workspace adoption and real OvGME client compatibility before release.
 
 ## Engineering workflow
 
