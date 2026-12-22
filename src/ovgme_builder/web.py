@@ -4,7 +4,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from hmac import compare_digest
-from importlib.metadata import version
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
@@ -28,6 +27,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
+from ovgme_builder.app_version import application_version
 from ovgme_builder.application.deployment_jobs import DeploymentJobs, JobSnapshot
 from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.form_submissions import FormSubmissions, Submission
@@ -251,7 +251,7 @@ def home() -> str:
 
 @bp.get("/about")
 def about() -> str:
-    return render_template("about.html", app_version=version("ovgme-package-builder"))
+    return render_template("about.html", app_version=application_version())
 
 
 @bp.get("/legacy")
