@@ -77,3 +77,12 @@ class LimitedArchiveFile(io.FileIO):
     def write(self, buffer: Buffer, /) -> int:
         self._limits.check_archive(self.tell() + memoryview(buffer).nbytes)
         return super().write(buffer)
+
+
+def directory_chain(path: Path, *, create: bool = False) -> None:
+    """Check every ancestor, optionally creating missing directories top-down."""
+    absolute = path.absolute()
+    for directory in (*reversed(absolute.parents), absolute):
+        if create and not directory.exists() and not directory.is_symlink():
+            directory.mkdir(exist_ok=True)
+        require_directory(directory)

@@ -2,7 +2,7 @@
 
 A modular Python/Flask web application for building OvGME-compatible ZIP archives for DCS World. It will support Saved Games and installation-directory mods with the same package engine, using separate destination profiles. This is an independent tool, not affiliated with OvGME or Eagle Dynamics.
 
-**Status:** Phase 1 — Flask-independent package engine, preview, export and secure import implemented. The browser still shows the foundation landing page; persistence and the advanced editor are planned in Phases 2–3. Real OvGME client interoperability verification remains open.
+**Status:** Phase 2 — Flask-independent package engine and persistent project services implemented. The browser still shows the foundation landing page; the dashboard and advanced editor are Phase 3 work. Real OvGME client interoperability verification remains open.
 
 ## Development setup
 
@@ -59,6 +59,37 @@ imported = service.import_archive(archive, metadata.target, Path("imported"))
 No live DCS installation is accessed. See the [manual OvGME client smoke](docs/client-smoke.md)
 for disposable Windows test fixtures and the [compatibility contract](docs/ovgme-format.md)
 for current classic-ZIP limits and security boundaries.
+
+## Persistent project service (Python API)
+
+The Flask factory initializes a private SQLite database and payload storage beneath
+its instance directory (`instance/projects/` in a development checkout). Set the
+trusted application configuration `PROJECT_DATA_ROOT` to select another dedicated
+data directory. The project service is available as `app.extensions["ovgme_projects"]`.
+It can also be used independently of Flask:
+
+```python
+from io import BytesIO
+from pathlib import Path
+from ovgme_builder import create_project_service
+from ovgme_builder.domain.package import PackageMetadata, TargetProfile
+
+projects = create_project_service(Path("instance/projects"))
+project = projects.create(PackageMetadata("Example Aircraft", TargetProfile.SAVED_GAMES))
+project = projects.add_file(project.id, project.revision, "Mods/example.txt", BytesIO(b"demo"), 4)
+duplicate = projects.duplicate(project.id, project.revision)
+print(projects.preview(project.id).archive_names)
+```
+
+Metadata updates, file additions, duplication, export and deletion require the current
+revision so stale callers cannot overwrite newer work. Imported projects use the same
+validated package engine. The service publishes independent payload snapshots and
+cleans abandoned snapshots on restart. The application directory is private storage,
+not a folder to edit manually. Back up the entire data root while the app is stopped.
+
+This is a **local backend**, not a hosted or authenticated upload API. Phase 3 will add
+browser endpoints, batch file/folder editing and the dashboard; Phase 4 must address
+hosted authorization and storage quotas. See [ADR-006](docs/architecture.md#adr-006--phase-2-project-transactions).
 
 ## Design and roadmap
 

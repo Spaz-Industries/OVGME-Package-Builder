@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from os import environ
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -10,8 +11,8 @@ from ovgme_builder import create_app
 
 
 @pytest.fixture
-def live_url() -> Iterator[str]:
-    server = make_server("127.0.0.1", 0, create_app())
+def live_url(tmp_path: Path) -> Iterator[str]:
+    server = make_server("127.0.0.1", 0, create_app({"PROJECT_DATA_ROOT": tmp_path}))
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

@@ -39,11 +39,11 @@ docs/                 # ADRs, requirements, format and roadmap
 instance/             # gitignored local application state
 ```
 
-Phase 1 adds domain path/metadata/limit policies, typed application operation ports, and a ZIP infrastructure adapter. The Flask app factory loads Flask lazily, so importing the package engine has no Flask dependency at runtime. Project persistence and web bindings remain later phases. Do not create empty abstractions merely to match the proposed layout.
+Phase 1 adds domain path/metadata/limit policies, typed application operation ports, and a ZIP infrastructure adapter. The Flask app factory loads Flask lazily, so importing the package engine has no Flask dependency at runtime. Phase 2 adds project persistence; browser editing bindings remain Phase 3. Do not create empty abstractions merely to match the proposed layout.
 
 ## ADR-002 — Destination profiles and storage
 
-Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is `saved_games` or `installation`; it is not ZIP metadata. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. Versioned migrations will be introduced with SQLite persistence.
+Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is `saved_games` or `installation`; it is not ZIP metadata. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema version 1 is initialized via a transactional migration. The archive stem is derived from the single validated metadata name, not stored twice.
 
 ## ADR-003 — Deployment and security boundary
 
@@ -70,8 +70,55 @@ atomic publication; export uses a same-filesystem hard link to publish without c
 
 **Caller contract:** all input and destination paths are application-controlled, exclusive storage.
 Do not pass arbitrary HTTP filenames as host paths. No concurrent mutation during engine calls;
-Phase 2 must enforce per-project ownership, locking, safe ancestor resolution and storage lifecycle.
+Phase 2 enforces local project storage isolation, locking, safe ancestor resolution and storage lifecycle. Hosted per-user authorization remains Phase 4.
 Incoming archives are untrusted even inside controlled storage. A same-volume filesystem with
 hard-link support (e.g. NTFS or ext4) is needed for export; unsupported volumes fail safely.
 The import destination must not exist; promotion is a same-parent rename after validation and
 extraction. Do not expose these storage APIs directly to hosted users.
+
+
+## ADR-006 — Phase 2 project transactions
+
+**Accepted:** Local SQLite is the source of truth for project identity, metadata,
+timestamps, optimistic revision and a generated payload snapshot ID. The schema starts
+at `PRAGMA user_version = 1`; creation is transactional, and unknown schema versions
+fail closed. Do not use absolute filesystem or client paths as primary keys.
+
+```text
+<PROJECT_DATA_ROOT>/
+  projects.sqlite3
+  payloads/
+    snapshot-<generated UUID>/
+      payload/
+        Mods/...
+```
+
+All project service operations acquire a SQLite `BEGIN IMMEDIATE` transaction, including
+preview, export and cleanup. This deliberately serializes access across application
+processes using the same database; it prevents recovery from deleting another operation's
+in-progress snapshot. Revision checks reject stale edits and deletes. An empty project
+is a draft; package validation still requires at least one file.
+
+For a payload mutation, create a new private snapshot, validate paths with the existing
+Windows-compatible policy, and stream exact file bytes with the existing archive limits.
+A duplicate gets an independent ID and a byte-for-byte copy, not hard links. The database
+row is the sole publication pointer; update it only after all writes succeed, in the same
+transaction as the metadata and revision. Metadata-only edits reuse the current snapshot.
+Failure before commit leaves the preceding row and files untouched. The service recovers
+unreferenced generated snapshots under another database transaction after mutations and
+on startup. Recovery verifies all live directories, ignores unrecognized names, rejects
+symlink/reparse-point ancestors, and never follows nested links when removing orphan trees.
+A cleanup failure is logged and can be retried, not reported as a failed committed edit.
+
+This protocol provides atomic **application-visible** edits and recovery after a process
+interruption; it is not a distributed transaction or a guarantee against abrupt power loss.
+The data root must be dedicated, exclusively application-controlled, on local storage.
+Back up metadata and payloads together while the application is stopped.
+
+The local service has no user identity or tenancy model. All file reads/writes remain
+inside private UUID snapshots or in caller-controlled temporary directories for package
+import/export. The Flask adapter does not expose new HTTP endpoints in this phase.
+Single-file edits stage a complete copy, so very large or repeated edits have temporary
+disk/copy overhead. Batch editing, streaming HTTP limits, non-destructive folder edits
+and explicit confirmation UX belong to Phase 3; multiuser quotas, access control and
+improved concurrent-request handling belong to Phase 4.
