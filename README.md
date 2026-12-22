@@ -55,6 +55,15 @@ for exported ZIPs. Keep separate projects for separate roots.
   dashboard, select **Deploy**, review the actual root, close the destination application
   and other mod managers, then confirm. Only payload entries are installed, not the ZIP
   wrapper or root metadata. Existing regular files are backed up in the private workspace.
+- After confirmation, **Deploy** is disabled and a progress dialog displays the current
+  phase, file, and copied bytes during staging/backups and installation. Verification
+  and finalization use indeterminate progress. **Cancel** requests cancellation at a
+  safe checkpoint and restores replaced originals and removes newly installed files.
+  If restoration is blocked, the dashboard exposes the existing recovery journal.
+  Cancellation is disabled during finalization and rollback; it is not an immediate
+  browser upload abort. Reload Projects to reconnect while the same local Flask
+  process is running. Progress is held in memory; the SQLite deployment journal and
+  backups survive interruption, not the progress dialog.
 - The dashboard tracks the deployed revision, version, root and state in SQLite.
   Editing or duplicating a project does not modify the installed snapshot. Remove the
   deployed revision before deploying a newer one or deleting the project.

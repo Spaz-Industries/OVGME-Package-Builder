@@ -46,7 +46,7 @@
             {% if deployment %}
               <button class="btn btn-sm btn-outline-danger" data-open-dialog="deployment-{{ project.id }}" type="button">Remove</button>
             {% elif project.destination.root %}
-              <button class="btn btn-sm btn-success" data-open-dialog="deployment-{{ project.id }}" type="button">Deploy</button>
+              <button class="btn btn-sm btn-success" data-deploy-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Deploy</button>
             {% else %}
               <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.editor', project_id=project.id) }}">Configure destination</a>
               <button class="btn btn-sm btn-success" disabled type="button">Deploy</button>
@@ -56,7 +56,7 @@
       </article>
       {% if deployment or project.destination.root %}
       <dialog class="app-dialog" id="deployment-{{ project.id }}" aria-labelledby="deploy-title-{{ project.id }}">
-        <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}">
+        <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}" {% if not deployment %}data-deploy-form="{{ project.id }}"{% endif %}>
           {{ dialog_heading('Remove mod' if deployment else 'Deploy mod', 'deploy-title-' ~ project.id) }}
           <div class="dialog-body">
             {{ revision(project) }}
@@ -112,4 +112,5 @@
     <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Import package</button></div>
   </form>
 </dialog>
+{% include "deployment_progress.html" %}
 {% endblock %}

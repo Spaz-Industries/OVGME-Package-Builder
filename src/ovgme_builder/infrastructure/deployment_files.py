@@ -9,11 +9,17 @@ from tempfile import mkstemp
 from uuid import UUID, uuid4
 
 from ovgme_builder.domain.deployment import Deployment, DeploymentState, InstalledFile
+from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PayloadEntry
 from ovgme_builder.domain.paths import PackageError, path_parts, windows_key
 from ovgme_builder.domain.project import Project
-from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
+from ovgme_builder.infrastructure.filesystem import (
+    CHUNK_SIZE,
+    directory_chain,
+    iter_exact,
+    safe_stat,
+)
 from ovgme_builder.infrastructure.local_paths import directory
 
 
@@ -52,42 +58,66 @@ def _existing(root: Path, relative: str) -> tuple[bool, int] | None:
     return safe_stat(path)
 
 
-def _hash(path: Path) -> str:
+def _hash(path: Path, progress: DeploymentProgress = NO_PROGRESS) -> str:
     directory_chain(path.parent)
     if safe_stat(path)[0]:
         raise PackageError(f"Expected a regular file: {path.name}")
+    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        while chunk := stream.read(CHUNK_SIZE):
+            progress.checkpoint()
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
-def _current(root: Path, relative: str) -> str | None:
+def _current(root: Path, relative: str, progress: DeploymentProgress = NO_PROGRESS) -> str | None:
     info = _existing(root, relative)
-    return None if info is None else _hash(root.joinpath(*path_parts(relative)))
+    return None if info is None else _hash(root.joinpath(*path_parts(relative)), progress)
 
 
-def _copy(source: Path, target: Path) -> str:
+def _copy(
+    source: Path,
+    target: Path,
+    progress: DeploymentProgress = NO_PROGRESS,
+    expected_size: int | None = None,
+) -> str:
     directory_chain(source.parent)
-    if safe_stat(source)[0]:
+    is_directory, size = safe_stat(source)
+    if is_directory:
         raise PackageError("Cannot back up a directory as a file.")
+    if expected_size is not None and size != expected_size:
+        raise PackageError(f"Source changed before copying: {source.name}")
     directory_chain(target.parent)
     with source.open("rb") as reader, target.open("wb") as writer:
-        shutil.copyfileobj(reader, writer, 1024 * 1024)
+        for chunk in iter_exact(reader, size):
+            progress.checkpoint()
+            writer.write(chunk)
+            progress.advance(len(chunk))
         writer.flush()
         os.fsync(writer.fileno())
+    progress.checkpoint()
     shutil.copystat(source, target)
-    return _hash(target)
+    return _hash(target, progress)
 
 
-def _replace(source: Path, root: Path, relative: str, expected: str | None) -> None:
+def _replace(
+    source: Path,
+    root: Path,
+    relative: str,
+    expected: str | None,
+    progress: DeploymentProgress = NO_PROGRESS,
+    expected_size: int | None = None,
+) -> None:
     target = root.joinpath(*path_parts(relative))
     directory_chain(target.parent)
     fd, name = mkstemp(prefix=".ovgme-", dir=target.parent)
     os.close(fd)
     temporary = Path(name)
     try:
-        _copy(source, temporary)
-        if _current(root, relative) != expected:
+        _copy(source, temporary, progress, expected_size)
+        if _current(root, relative, progress) != expected:
             raise PackageError(f"Destination changed during operation: {relative}")
+        progress.checkpoint()
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -108,8 +138,9 @@ class DeploymentFiles:
         root: Path,
         payload: Path,
         entries: tuple[PayloadEntry, ...],
+        progress: DeploymentProgress = NO_PROGRESS,
     ) -> Deployment:
-        return self._prepare(uuid4(), project, root, payload, entries)
+        return self._prepare(uuid4(), project, root, payload, entries, progress)
 
     def _prepare(
         self,
@@ -118,6 +149,7 @@ class DeploymentFiles:
         root: Path,
         payload: Path,
         entries: tuple[PayloadEntry, ...],
+        progress: DeploymentProgress,
     ) -> Deployment:
         stage = self._stage(identity)
         directory_chain(stage.parent)
@@ -125,7 +157,7 @@ class DeploymentFiles:
         try:
             (stage / "new").mkdir()
             (stage / "original").mkdir()
-            files, created = self._collect(stage, root, payload, entries)
+            files, created = self._collect(stage, root, payload, entries, progress)
             return Deployment(
                 identity,
                 project.id,
@@ -142,17 +174,17 @@ class DeploymentFiles:
             self.discard(identity)
             raise
 
-    def _collect(
+    def _inspect_destination(
         self,
-        stage: Path,
         root: Path,
-        payload: Path,
         entries: tuple[PayloadEntry, ...],
-    ) -> tuple[tuple[InstalledFile, ...], tuple[str, ...]]:
-        files: list[InstalledFile] = []
+        progress: DeploymentProgress,
+    ) -> tuple[list[tuple[PayloadEntry, int | None]], tuple[str, ...]]:
+        planned: list[tuple[PayloadEntry, int | None]] = []
         created: list[str] = []
         original_bytes = 0
         for entry in entries:
+            progress.checkpoint()
             info = _existing(root, entry.path)
             if entry.directory:
                 if info is None:
@@ -162,38 +194,92 @@ class DeploymentFiles:
                 continue
             if info is not None and info[0]:
                 raise PackageError(f"Destination folder conflicts with file: {entry.path}")
-            number = str(len(files))
-            original = None
-            if info is not None:
-                original_bytes += info[1]
-                self._limits.check_total(original_bytes)
-                original = _copy(
-                    root.joinpath(*path_parts(entry.path)), stage / "original" / number
-                )
-            installed = _copy(payload.joinpath(*path_parts(entry.path)), stage / "new" / number)
-            files.append(InstalledFile(entry.path, installed, original))
-        return tuple(files), tuple(created)
+            original_size = info[1] if info is not None else None
+            original_bytes += original_size or 0
+            self._limits.check_total(original_bytes)
+            planned.append((entry, original_size))
+        return planned, tuple(created)
 
-    def apply(self, item: Deployment) -> None:
+    def _collect(
+        self,
+        stage: Path,
+        root: Path,
+        payload: Path,
+        entries: tuple[PayloadEntry, ...],
+        progress: DeploymentProgress,
+    ) -> tuple[tuple[InstalledFile, ...], tuple[str, ...]]:
+        planned, created = self._inspect_destination(root, entries, progress)
+        progress.phase(
+            "Staging files and backing up originals",
+            sum(entry.size + (original_size or 0) for entry, original_size in planned),
+        )
+        files: list[InstalledFile] = []
+        for index, (entry, original_size) in enumerate(planned):
+            progress.checkpoint()
+            progress.file(entry.path)
+            number = str(index)
+            original = None
+            if original_size is not None:
+                original = _copy(
+                    root.joinpath(*path_parts(entry.path)),
+                    stage / "original" / number,
+                    progress,
+                    original_size,
+                )
+            installed = _copy(
+                payload.joinpath(*path_parts(entry.path)),
+                stage / "new" / number,
+                progress,
+                entry.size,
+            )
+            files.append(InstalledFile(entry.path, installed, original))
+        return tuple(files), created
+
+    def apply(self, item: Deployment, progress: DeploymentProgress = NO_PROGRESS) -> None:
         root = _root(item)
         stage = self._stage(item.id)
+        progress.phase("Verifying destination and backups")
         for number, file in enumerate(item.files):
-            if _current(root, file.path) != file.original_hash:
+            progress.checkpoint()
+            progress.file(file.path)
+            if _current(root, file.path, progress) != file.original_hash:
                 raise PackageError(f"Destination changed before deployment: {file.path}")
-            if _hash(stage / "new" / str(number)) != file.installed_hash:
+            if _hash(stage / "new" / str(number), progress) != file.installed_hash:
                 raise PackageError("Staged deployment content is damaged.")
-            self._check_backup(stage, number, file)
+            self._check_backup(stage, number, file, progress)
+        sizes = {
+            number: safe_stat(stage / "new" / str(number))[1]
+            for number, file in enumerate(item.files)
+            if file.installed_hash != file.original_hash
+        }
+        progress.phase("Copying files to destination", sum(sizes.values()))
         for relative in item.created_dirs:
+            progress.checkpoint()
             path = root.joinpath(*path_parts(relative))
             directory_chain(path.parent)
             path.mkdir()
         for number, file in enumerate(item.files):
-            if file.installed_hash != file.original_hash:
-                _replace(stage / "new" / str(number), root, file.path, file.original_hash)
+            progress.checkpoint()
+            if number in sizes:
+                progress.file(file.path)
+                _replace(
+                    stage / "new" / str(number),
+                    root,
+                    file.path,
+                    file.original_hash,
+                    progress,
+                    sizes[number],
+                )
 
-    def _check_backup(self, stage: Path, number: int, file: InstalledFile) -> None:
+    def _check_backup(
+        self,
+        stage: Path,
+        number: int,
+        file: InstalledFile,
+        progress: DeploymentProgress = NO_PROGRESS,
+    ) -> None:
         if file.original_hash is not None:
-            if _hash(stage / "original" / str(number)) != file.original_hash:
+            if _hash(stage / "original" / str(number), progress) != file.original_hash:
                 raise PackageError(f"Original backup is damaged: {file.path}")
 
     def verify_restore(self, item: Deployment) -> None:

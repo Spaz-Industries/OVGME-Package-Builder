@@ -26,6 +26,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
+from ovgme_builder.application.deployment_jobs import DeploymentJobs
 from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.projects import ProjectService
@@ -51,6 +52,10 @@ def _projects() -> ProjectService:
 
 def _deployments() -> DeploymentService:
     return cast(DeploymentService, current_app.extensions["ovgme_deployments"])
+
+
+def _jobs() -> DeploymentJobs:
+    return cast(DeploymentJobs, current_app.extensions["ovgme_deployment_jobs"])
 
 
 def _legacy() -> LegacyArchives:
@@ -206,6 +211,9 @@ def _editor_redirect(project_id: UUID, message: str) -> Response:
 
 @bp.get("/")
 def home() -> str:
+    active_job = _jobs().active()
+    if active_job is not None:
+        return render_template("deployment_running.html", active_job=active_job)
     return render_template(
         "index.html", projects=_projects().list(), deployments=_deployments().list()
     )
@@ -271,11 +279,30 @@ def legacy_import() -> str:
 
 
 @bp.post("/projects/<uuid:project_id>/deploy")
-def deploy(project_id: UUID) -> Response:
+def deploy(project_id: UUID) -> ResponseReturnValue:
     _confirm("Confirm deployment before continuing.")
-    _deployments().deploy(project_id, _revision())
+    revision = _revision()
+    if request.accept_mimetypes.best == "application/json":
+        job = _jobs().start(project_id, revision)
+        return jsonify(
+            status_url=url_for("web.deployment_status", job_id=job.id),
+            cancel_url=url_for("web.deployment_cancel", job_id=job.id),
+        ), 202
+    if _jobs().active() is not None:
+        raise RevisionConflict("A deployment is already running. Return to Projects.")
+    _deployments().deploy(project_id, revision)
     flash("Mod deployed. Original files are backed up.", "success")
     return cast(Response, redirect(url_for("web.home"), code=303))
+
+
+@bp.get("/deployment-jobs/<uuid:job_id>")
+def deployment_status(job_id: UUID) -> Response:
+    return jsonify(asdict(_jobs().status(job_id)))
+
+
+@bp.post("/deployment-jobs/<uuid:job_id>/cancel")
+def deployment_cancel(job_id: UUID) -> Response:
+    return jsonify(asdict(_jobs().cancel(job_id)))
 
 
 @bp.post("/projects/<uuid:project_id>/undeploy")

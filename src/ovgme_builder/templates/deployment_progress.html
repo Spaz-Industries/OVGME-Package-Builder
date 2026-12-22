@@ -1,0 +1,17 @@
+<dialog class="app-dialog" id="deployment-progress" aria-labelledby="deployment-progress-title"
+  data-home-url="{{ url_for('web.home') }}"
+  {% if active_job %}data-status-url="{{ url_for('web.deployment_status', job_id=active_job.id) }}"
+  data-cancel-url="{{ url_for('web.deployment_cancel', job_id=active_job.id) }}"{% endif %}>
+  <div class="dialog-header"><h2 class="h5 mb-0" id="deployment-progress-title">Deployment progress</h2></div>
+  <div class="dialog-body">
+    <p id="deployment-phase" class="fw-semibold mb-2" role="status">Preparing deployment</p>
+    <div class="import-progress"><progress id="deployment-meter" max="100" aria-label="Deployment progress"></progress></div>
+    <p id="deployment-bytes" class="text-body-secondary small mt-2 mb-1"></p>
+    <p id="deployment-file" class="text-body-secondary small destination-label mb-2"></p>
+    <p id="deployment-message" class="small mb-0" role="status">Existing files are backed up before installation.</p>
+  </div>
+  <div class="dialog-footer">
+    <button class="btn btn-outline-secondary" type="button" id="deployment-cancel" disabled>Cancel</button>
+    <a class="btn btn-primary" href="{{ url_for('web.home') }}" id="deployment-return" hidden>Back to projects</a>
+  </div>
+</dialog>

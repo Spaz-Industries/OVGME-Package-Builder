@@ -1,13 +1,15 @@
 from collections.abc import Iterator
 from os import environ
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 from werkzeug.serving import make_server
 
 from ovgme_builder import create_app
+from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
+from ovgme_builder.infrastructure import deployment_files
 
 
 @pytest.fixture
@@ -176,7 +178,9 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
 
 
 @pytest.mark.browser
-def test_legacy_library_menu_and_local_deployment(live_url: str, tmp_path: Path) -> None:
+def test_legacy_library_menu_and_local_deployment(
+    live_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zipfile import ZipFile
 
     library = tmp_path / "legacy"
@@ -185,6 +189,23 @@ def test_legacy_library_menu_and_local_deployment(live_url: str, tmp_path: Path)
     destination.mkdir()
     original = destination / "config.txt"
     original.write_bytes(b"original")
+    paused, proceed = Event(), Event()
+    replace = deployment_files._replace
+
+    def pause_copy(
+        source: Path,
+        root: Path,
+        relative: str,
+        expected: str | None,
+        progress: DeploymentProgress = NO_PROGRESS,
+        expected_size: int | None = None,
+    ) -> None:
+        replace(source, root, relative, expected, progress, expected_size)
+        if progress is not NO_PROGRESS and relative == "config.txt" and not paused.is_set():
+            paused.set()
+            assert proceed.wait(15)
+
+    monkeypatch.setattr(deployment_files, "_replace", pause_copy)
     with ZipFile(library / "Sample.zip", "w") as archive:
         archive.writestr("Sample/config.txt", b"mod")
         archive.writestr("Sample/new.txt", b"new")
@@ -235,6 +256,33 @@ def test_legacy_library_menu_and_local_deployment(live_url: str, tmp_path: Path)
             dialog = page.get_by_role("dialog", name="Deploy mod")
             expect(dialog.get_by_text(str(destination))).to_be_visible()
             dialog.get_by_role("button", name="Deploy").click()
+            progress_dialog = page.get_by_role("dialog", name="Deployment progress")
+            expect(progress_dialog).to_be_visible()
+            expect(card.locator("[data-deploy-trigger]")).to_be_disabled()
+            expect(card.locator("[data-deploy-trigger]")).to_have_class("btn btn-sm btn-secondary")
+            expect(progress_dialog.get_by_text("Copying files to destination")).to_be_visible()
+            expect(progress_dialog.get_by_text("3 B / 6 B (50%)")).to_be_visible()
+            expect(progress_dialog.get_by_text("config.txt")).to_be_visible()
+            assert original.read_bytes() == b"mod"
+            # Reconnecting to Projects must resume the same operation.
+            page.reload()
+            expect(progress_dialog).to_be_visible()
+            expect(progress_dialog.get_by_text("3 B / 6 B (50%)")).to_be_visible()
+            progress_dialog.get_by_role("button", name="Cancel").click()
+            expect(
+                progress_dialog.get_by_text("Cancellation requested", exact=False)
+            ).to_be_visible()
+            proceed.set()
+            expect(progress_dialog.get_by_text("Deployment cancelled", exact=True)).to_be_visible()
+            expect(
+                progress_dialog.get_by_text("Original files restored", exact=False)
+            ).to_be_visible()
+            progress_dialog.get_by_role("link", name="Back to projects").click()
+            expect(card.get_by_text("Not deployed")).to_be_visible()
+            assert original.read_bytes() == b"original"
+            assert not (destination / "new.txt").exists()
+            card.get_by_role("button", name="Deploy").click()
+            dialog.get_by_role("button", name="Deploy").click()
             expect(card.get_by_text("Deployed", exact=True)).to_be_visible()
             assert original.read_bytes() == b"mod"
             assert (destination / "new.txt").read_bytes() == b"new"
@@ -248,4 +296,5 @@ def test_legacy_library_menu_and_local_deployment(live_url: str, tmp_path: Path)
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         finally:
+            proceed.set()
             browser.close()

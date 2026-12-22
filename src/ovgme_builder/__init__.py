@@ -45,6 +45,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     """Create an independent application instance."""
     from flask import Flask
 
+    from ovgme_builder.application.deployment_jobs import DeploymentJobs
     from ovgme_builder.application.deployments import DeploymentService
     from ovgme_builder.application.legacy_archives import LegacyArchives
     from ovgme_builder.domain.limits import ArchiveLimits
@@ -74,12 +75,14 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     root = Path(app.config["PROJECT_DATA_ROOT"]).absolute()
     projects, repository, storage = _compose(root, limits)
     app.extensions["ovgme_projects"] = projects
-    app.extensions["ovgme_deployments"] = DeploymentService(
+    deployments = DeploymentService(
         repository,
         storage,
         DeploymentFiles(root, limits),
         root,
     )
+    app.extensions["ovgme_deployments"] = deployments
+    app.extensions["ovgme_deployment_jobs"] = DeploymentJobs(deployments)
     app.extensions["ovgme_legacy"] = LegacyArchives(repository, projects, root, limits)
     app.register_blueprint(bp)
     return app

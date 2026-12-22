@@ -11,6 +11,11 @@ from ovgme_builder.application.workspace import (
     WorkspaceRepository,
 )
 from ovgme_builder.domain.deployment import Deployment, DeploymentState
+from ovgme_builder.domain.deployment_progress import (
+    NO_PROGRESS,
+    DeploymentCancelled,
+    DeploymentProgress,
+)
 from ovgme_builder.domain.package import PackagePlan
 from ovgme_builder.domain.paths import PackageError, windows_key
 from ovgme_builder.domain.project import RevisionConflict
@@ -70,14 +75,26 @@ class DeploymentService:
         with self._repository.transaction() as records:
             return {item.project_id: item for item in records.list_deployments()}
 
-    def deploy(self, project_id: UUID, revision: int) -> None:
-        item = self._prepare(project_id, revision)
-        failure = self._apply(item)
+    def deploy(
+        self,
+        project_id: UUID,
+        revision: int,
+        progress: DeploymentProgress = NO_PROGRESS,
+    ) -> None:
+        item = self._prepare(project_id, revision, progress)
+        failure = self._apply(item, progress)
         if failure is not None:
             raise PackageError(failure)
 
-    def _prepare(self, project_id: UUID, revision: int) -> Deployment:
+    def _prepare(
+        self,
+        project_id: UUID,
+        revision: int,
+        progress: DeploymentProgress,
+    ) -> Deployment:
         item = None
+        progress.phase("Checking destination and project files")
+        progress.checkpoint()
         try:
             with self._repository.transaction() as records:
                 project = records.get(project_id)
@@ -97,7 +114,9 @@ class DeploymentService:
                     root,
                     self._storage.path(project.payload_id),
                     plan.entries,
+                    progress,
                 )
+                progress.checkpoint()
                 records.add_deployment(item)
             return item
         except BaseException:
@@ -105,17 +124,22 @@ class DeploymentService:
                 self._cleanup(item)
             raise
 
-    def _apply(self, prepared: Deployment) -> str | None:
+    def _apply(self, prepared: Deployment, progress: DeploymentProgress) -> str | None:
         cleanup = False
+        cancelled = False
         failure = None
         with self._repository.transaction() as records:
             item = _exact(records, prepared.project_id, prepared.id)
             if item.state != DeploymentState.DEPLOYING:
                 raise RevisionConflict("Deployment state changed; reload the dashboard.")
             try:
-                self._files.apply(item)
+                progress.checkpoint()
+                self._files.apply(item, progress)
+                progress.commit()
             except (PackageError, OSError) as error:
-                failure = f"Deployment failed: {error}"
+                cancelled = isinstance(error, DeploymentCancelled)
+                failure = "Deployment cancelled." if cancelled else f"Deployment failed: {error}"
+                progress.rollback()
                 try:
                     self._files.restore(item)
                 except (PackageError, OSError):
@@ -129,6 +153,8 @@ class DeploymentService:
                 records.deployment_state(item, DeploymentState.DEPLOYED)
         if cleanup:
             self._cleanup(item)
+            if cancelled:
+                raise DeploymentCancelled(failure or "Deployment cancelled.")
         return failure
 
     def remove(self, project_id: UUID, identity: UUID) -> None:

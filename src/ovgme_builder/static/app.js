@@ -495,3 +495,133 @@ function initLegacyFolderPicker() {
 }
 
 initLegacyFolderPicker();
+
+/* Deployment jobs report actual bytes; cancellation is acknowledged by the server. */
+function initDeploymentProgress() {
+  const dialog = byId("deployment-progress");
+  if (!dialog) return;
+  const meter = byId("deployment-meter");
+  const phase = byId("deployment-phase");
+  const bytes = byId("deployment-bytes");
+  const file = byId("deployment-file");
+  const message = byId("deployment-message");
+  const cancel = byId("deployment-cancel");
+  const back = byId("deployment-return");
+  let statusUrl = dialog.dataset.statusUrl;
+  let cancelUrl = dialog.dataset.cancelUrl;
+  let finished = false;
+  let cancelling = false;
+
+  function stop(title, detail, success = false) {
+    finished = true;
+    phase.textContent = title;
+    message.textContent = detail;
+    file.textContent = "";
+    bytes.textContent = "";
+    meter.value = success ? 100 : 0;
+    cancel.hidden = true;
+    cancel.disabled = true;
+    back.hidden = false;
+    if (success) window.location.assign(dialog.dataset.homeUrl);
+  }
+
+  function update(job) {
+    if (finished) return;
+    if (job.state !== "running") {
+      const title = {succeeded: "Deployment complete", cancelled: "Deployment cancelled",
+        failed: "Deployment failed"}[job.state];
+      stop(title, job.message, job.state === "succeeded");
+      return;
+    }
+    phase.textContent = job.phase;
+    file.textContent = job.current_file;
+    if (job.total === null) {
+      meter.removeAttribute("value");
+      bytes.textContent = "";
+    } else {
+      const percent = job.total ? Math.min(100, job.completed / job.total * 100) : 100;
+      meter.value = percent;
+      bytes.textContent = prettySize(job.completed) + " / " + prettySize(job.total) +
+        " (" + Math.floor(percent) + "%)";
+    }
+    cancel.disabled = cancelling || !job.can_cancel;
+    message.textContent = job.cancel_requested
+      ? "Cancellation requested. Waiting for safe cleanup or restoration…"
+      : job.can_cancel ? "You may cancel before finalization." : "Finishing safely. Please wait.";
+  }
+
+  async function poll() {
+    if (finished) return;
+    try {
+      const response = await fetch(statusUrl, {headers: {"Accept": "application/json"}});
+      const data = await response.json();
+      if (response.status === 404) {
+        stop("Deployment status unavailable", data.error);
+        return;
+      }
+      if (!response.ok) throw new Error(data.error);
+      update(data);
+    } catch {
+      message.textContent = "Connection interrupted. Retrying deployment status…";
+    }
+    if (!finished) window.setTimeout(poll, 350);
+  }
+
+  cancel.addEventListener("click", async () => {
+    cancelling = true;
+    cancel.disabled = true;
+    message.textContent = "Requesting cancellation…";
+    try {
+      const response = await fetch(cancelUrl, {
+        method: "POST", headers: {"Accept": "application/json", "X-CSRF-Token": csrf},
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      update(data);
+    } catch {
+      message.textContent = "Could not confirm cancellation. Checking deployment status…";
+    } finally {
+      cancelling = false;
+    }
+  });
+
+  dialog.addEventListener("cancel", (event) => event.preventDefault());
+
+  document.querySelectorAll("[data-deploy-form]").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const trigger = document.querySelector('[data-deploy-trigger="' + form.dataset.deployForm + '"]');
+      for (const control of [trigger, form.querySelector('[type="submit"]')]) {
+        control.disabled = true;
+        control.classList.remove("btn-success");
+        control.classList.add("btn-secondary");
+        control.textContent = "Deploying…";
+      }
+      form.closest("dialog").close();
+      openDialog(dialog.id);
+      try {
+        const response = await fetch(form.action, {
+          method: "POST", headers: {"Accept": "application/json", "X-CSRF-Token": csrf},
+          body: new FormData(form),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          stop("Deployment could not start", data.error);
+          return;
+        }
+        statusUrl = data.status_url;
+        cancelUrl = data.cancel_url;
+        poll();
+      } catch {
+        stop("Connection interrupted", "Return to Projects to check whether deployment started.");
+      }
+    });
+  });
+
+  if (statusUrl) {
+    openDialog(dialog.id);
+    poll();
+  }
+}
+
+initDeploymentProgress();

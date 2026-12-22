@@ -13,6 +13,7 @@ from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.deployment import DeploymentState
+from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
 from ovgme_builder.domain.package import PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
@@ -190,10 +191,17 @@ def test_failed_install_restores_originals(
     project = project_with_files(projects, root)
     original_replace = deployment_files._replace
 
-    def fail(source: Path, base: Path, relative: str, expected: str | None) -> None:
+    def fail(
+        source: Path,
+        base: Path,
+        relative: str,
+        expected: str | None,
+        progress: DeploymentProgress = NO_PROGRESS,
+        expected_size: int | None = None,
+    ) -> None:
         if relative == "Mods/original.txt":
             raise OSError("injected")
-        original_replace(source, base, relative, expected)
+        original_replace(source, base, relative, expected, progress, expected_size)
 
     monkeypatch.setattr(deployment_files, "_replace", fail)
     with pytest.raises(PackageError, match="Original files restored"):
@@ -210,10 +218,10 @@ def test_interrupted_deployment_and_retry(
     project = project_with_files(projects, root)
     original = DeploymentFiles.apply
 
-    def crash(self: DeploymentFiles, item: object) -> None:
+    def crash(self: DeploymentFiles, item: object, progress: DeploymentProgress) -> None:
         from ovgme_builder.domain.deployment import Deployment
 
-        original(self, cast(Deployment, item))
+        original(self, cast(Deployment, item), progress)
         raise KeyboardInterrupt()
 
     monkeypatch.setattr(DeploymentFiles, "apply", crash)
