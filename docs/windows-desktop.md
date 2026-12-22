@@ -5,12 +5,12 @@
 Download the `ovgme-windows-x64` artifact from the successful Windows CI job.
 It contains:
 
-- `OVGME-Package-Builder-<version>-win-x64-Setup.exe` — optional per-user
+- `OVGME-Package-Builder-<version>-win-x64-Setup.exe` â€” optional per-user
   installer, including a Start menu shortcut and optional desktop shortcut.
-- `OVGME-Package-Builder-<version>-win-x64.zip` — portable application; extract
+- `OVGME-Package-Builder-<version>-win-x64.zip` â€” portable application; extract
   the entire folder and run `OVGME-Package-Builder.exe`. Keep its companion
   `_internal` folder next to the executable.
-- `SHA256SUMS.txt` — integrity hashes for both distributables.
+- `SHA256SUMS.txt` â€” integrity hashes for both distributables.
 
 The application and installer are unsigned development builds until a signed
 release process is introduced. Verify the artifact source and checksums.
@@ -93,7 +93,10 @@ checks PATH and standard program directories, or set
 Windows runner, configure the repository Actions variable `INNO_SETUP_ISCC`
 if necessary; the service account must have access to that executable. The
 portable application is built in `dist/desktop/`, and the final distributables
-and checksums in `dist/release/`.
+and checksums in `dist/release/`. Help > About shows the version embedded from
+`pyproject.toml` when the executable is built; source checkouts read the same
+manifest, while installed Python wheels use distribution metadata. CI checks the
+displayed version against the Windows package version.
 
 PR quality builds and browser smoke tests remain on GitHub-hosted runners. Trusted
 main builds use the existing configured self-hosted labels. Only disposable hosted
