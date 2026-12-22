@@ -15,7 +15,8 @@
     <form method="post" action="{{ url_for('web.export', project_id=project.id) }}" data-export-form>{{ revision(project) }}<button class="btn btn-primary" type="submit" {% if not view.plan %}disabled{% endif %}>Download ZIP</button></form>
   </div>
 </section>
-<div class="editor-layout" id="editor-layout" data-project-id="{{ project.id }}" data-revision="{{ project.revision }}" data-upload-url="{{ url_for('web.upload', project_id=project.id) }}">
+<div class="editor-layout" id="editor-layout" data-project-id="{{ project.id }}" data-revision="{{ project.revision }}" data-upload-url="{{ url_for('web.upload', project_id=project.id) }}"
+     data-max-total-bytes="{{ archive_limits.max_total_bytes }}" data-max-file-bytes="{{ archive_limits.max_file_bytes }}" data-max-entries="{{ archive_limits.max_entries }}">
   <aside class="editor-panel tree-panel" aria-labelledby="tree-title">
     <div class="panel-header"><h2 id="tree-title">Folders</h2><button type="button" title="Create folder" aria-label="Create folder" class="btn btn-sm btn-outline-secondary" data-new-folder>+</button></div>
     <nav class="tree-content" id="folder-tree" aria-label="Package folder tree"></nav>

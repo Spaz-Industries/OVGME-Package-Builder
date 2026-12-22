@@ -65,7 +65,11 @@ No native author or target-profile field is assumed.
 Default to stored compression (deflate is explicitly available). For classic ZIP interoperability,
 enforce configurable positive limits, bound central-directory size and record count before parsing,
 enforce actual staged archive write sizes, stream payloads in 1 MiB chunks, verify CRC during
-readback/extraction, and reject ZIP64 pending actual client testing. Use temporary siblings and
+readback/extraction, and reject ZIP64 (unsupported by the legacy miniz implementation).
+Use a dedicated stream-zip ZIP32 writer for unsigned 32-bit offsets above Python zipfile's
+2 GiB write threshold; keep the independent zipfile reader and strict manifest validation.
+The default project payload ceiling is 3.9 billion bytes and archive ceiling is 4 billion bytes.
+Use temporary siblings and
 atomic publication; export uses a same-filesystem hard link to publish without clobbering.
 
 **Caller contract:** all input and destination paths are application-controlled, exclusive storage.

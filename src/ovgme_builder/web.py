@@ -23,7 +23,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
@@ -52,7 +52,7 @@ def _csrf_token() -> str:
 
 @bp.context_processor
 def _template_context() -> dict[str, object]:
-    return {"csrf_token": _csrf_token}
+    return {"csrf_token": _csrf_token, "archive_limits": _limits()}
 
 
 @bp.before_request
@@ -96,6 +96,25 @@ def _package_error(error: PackageError) -> ResponseReturnValue:
     if isinstance(error, RevisionConflict):
         return _error(str(error), 409)
     return _error(str(error), 400)
+
+
+@bp.errorhandler(RequestEntityTooLarge)
+def _request_too_large(error: RequestEntityTooLarge) -> ResponseReturnValue:
+    size = request.content_length
+    maximum = request.max_content_length
+    if size is not None and maximum is not None and size > maximum:
+        return _error(
+            f"Upload request exceeds the size limit ({size:,} > {maximum:,} bytes). "
+            "Reduce the package size or select a smaller archive.",
+            413,
+        )
+    return _error(
+        "Upload exceeds a request limit. "
+        f"Maximum form parts: {request.max_form_parts}; "
+        f"maximum text field bytes: {request.max_form_memory_size}; "
+        f"maximum request bytes: {maximum}. Reduce the file count or request size.",
+        413,
+    )
 
 
 @bp.errorhandler(HTTPException)

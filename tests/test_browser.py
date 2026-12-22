@@ -59,6 +59,17 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             expect(page.get_by_role("heading", name="Editor Demo", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="Download ZIP")).to_be_disabled()
 
+            # Verify browser preflight prevents a known-oversized selection before transfer.
+            page.locator("#editor-layout").evaluate(
+                "(node) => { node.dataset.maxTotalBytes = '4'; }"
+            )
+            page.locator("#file-picker").set_input_files(
+                {"name": "oversized.txt", "mimeType": "text/plain", "buffer": b"fixture"}
+            )
+            expect(page.locator("#workspace-error")).to_contain_text("maximum payload size")
+            expect(page.get_by_text("Revision 1", exact=True)).to_be_visible()
+            page.reload()
+
             page.get_by_role("button", name="New folder", exact=True).click()
             modal = page.get_by_role("dialog", name="Create folder")
             modal.get_by_label("Folder name").fill("Mods")

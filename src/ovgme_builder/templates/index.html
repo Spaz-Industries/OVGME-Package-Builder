@@ -54,7 +54,7 @@
   </form>
 </dialog>
 <dialog class="app-dialog" id="import-dialog" aria-labelledby="import-title">
-  <form method="post" enctype="multipart/form-data" action="{{ url_for('web.import_package') }}" data-import-form>
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('web.import_package') }}" data-import-form data-max-archive-bytes="{{ archive_limits.max_archive_bytes }}">
     {{ dialog_heading('Import OvGME package', 'import-title') }}
     <div class="dialog-body">
       {{ token() }}

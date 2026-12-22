@@ -198,6 +198,8 @@ def test_request_and_archive_limits(tmp_path: Path) -> None:
         },
     )
     assert too_large.status_code == 413
+    assert b"Upload request exceeds the size limit" in too_large.data
+    assert b"4,096 bytes" in too_large.data
     long_description = client.post(
         "/projects",
         data={"name": "Demo", "target": "saved_games", "description": "long", "csrf_token": csrf},
@@ -221,3 +223,44 @@ def test_metadata_html_is_escaped(client: FlaskClient) -> None:
     content = client.get(response.location).data
     assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in content
     assert b"<script>alert(1)</script>" not in content
+
+
+def test_request_limits_align_with_package_limits(tmp_path: Path) -> None:
+    app = create_app({"PROJECT_DATA_ROOT": tmp_path})
+    limits = ArchiveLimits()
+    assert app.config["MAX_CONTENT_LENGTH"] > round(3.09 * 1024**3)
+    assert app.config["MAX_FORM_PARTS"] >= 2 * limits.max_entries + 2
+
+
+def test_multipart_limit_message_and_atomicity(tmp_path: Path) -> None:
+    client = create_app({"PROJECT_DATA_ROOT": tmp_path, "MAX_FORM_PARTS": 3}).test_client()
+    csrf = token(client)
+    project = new_project(client, csrf)
+    response = client.post(
+        project + "/files",
+        data={
+            "revision": "1",
+            "paths": ["a.txt", "b.txt"],
+            "files": [(BytesIO(b"a"), "a.txt"), (BytesIO(b"b"), "b.txt")],
+        },
+        headers={"X-CSRF-Token": csrf, "Accept": "application/json"},
+    )
+    assert response.status_code == 413
+    assert "Maximum form parts: 3" in response.get_json()["error"]
+    assert b"Revision 1" in client.get(project).data
+
+
+def test_batch_limit_rejection_is_explicit(tmp_path: Path) -> None:
+    client = create_app(
+        {"PROJECT_DATA_ROOT": tmp_path, "ARCHIVE_LIMITS": ArchiveLimits(max_total_bytes=3)}
+    ).test_client()
+    csrf = token(client)
+    project = new_project(client, csrf)
+    response = client.post(
+        project + "/files",
+        data={"revision": "1", "paths": "a.txt", "files": (BytesIO(b"1234"), "a.txt")},
+        headers={"X-CSRF-Token": csrf, "Accept": "application/json"},
+    )
+    assert response.status_code == 400
+    assert "4 > 3 bytes" in response.get_json()["error"]
+    assert b"Revision 1" in client.get(project).data

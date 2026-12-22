@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["Flask>=3.1,<4"]
+dependencies = ["Flask>=3.1,<4", "stream-zip>=0.0.84,<0.1"]
 
 [project.optional-dependencies]
 dev = [

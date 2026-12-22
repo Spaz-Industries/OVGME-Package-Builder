@@ -64,7 +64,7 @@ document.querySelectorAll("time[data-local-date]").forEach((node) => {
 
 function prettySize(bytes) {
   if (bytes < 1024) return bytes + " B";
-  const units = ["KB", "MB", "GB"];
+  const units = ["KiB", "MiB", "GiB"];
   let amount = bytes / 1024;
   let index = 0;
   while (amount >= 1024 && index < units.length - 1) {
@@ -129,6 +129,13 @@ function initImport() {
   const submit = form.querySelector('button[type="submit"]');
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    const archive = form.querySelector('input[name="archive"]').files[0];
+    const maximum = Number(form.dataset.maxArchiveBytes);
+    if (archive?.size > maximum) {
+      form.querySelector("[data-import-error]").textContent =
+        "ZIP file is " + prettySize(archive.size) + "; maximum is " + prettySize(maximum) + ".";
+      return;
+    }
     transfer(form.action, new FormData(form), {
       container,
       progress: container.querySelector("progress"),
@@ -229,7 +236,8 @@ function initEditor() {
   let uploading = false;
   const error = byId("workspace-error");
   const sizeNode = byId("total-size");
-  sizeNode.textContent = prettySize(Number(sizeNode.dataset.bytes));
+  const existingBytes = Number(sizeNode.dataset.bytes);
+  sizeNode.textContent = prettySize(existingBytes);
 
   function navigate(path) {
     current = path;
@@ -327,6 +335,26 @@ function initEditor() {
     if (uploading) return;
     if (!batch.files.length && !batch.folders.length) {
       error.textContent = "No files or folders were selected.";
+      return;
+    }
+    const maxFile = Number(layout.dataset.maxFileBytes);
+    const maxTotal = Number(layout.dataset.maxTotalBytes);
+    const maxEntries = Number(layout.dataset.maxEntries);
+    const oversized = batch.files.find((item) => item.file.size > maxFile);
+    const total = batch.files.reduce((sum, item) => sum + item.file.size, existingBytes);
+    if (oversized) {
+      error.textContent = oversized.file.name + " is " + prettySize(oversized.file.size) +
+        "; maximum file size is " + prettySize(maxFile) + ".";
+      return;
+    }
+    if (total > maxTotal) {
+      error.textContent = "Project would contain " + prettySize(total) +
+        "; maximum payload size is " + prettySize(maxTotal) + ". Reduce the selected files.";
+      return;
+    }
+    if (batch.files.length + batch.folders.length > maxEntries) {
+      error.textContent = "Selection exceeds the package limit of " +
+        maxEntries.toLocaleString() + " files and folders.";
       return;
     }
     const data = new FormData();

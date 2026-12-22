@@ -3,17 +3,15 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_STORED, LargeZipFile, ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.infrastructure.filesystem import (
-    LimitedArchiveFile,
     copy_exact,
     require_directory,
     require_new,
-    safe_stat,
     scan_payload,
 )
 from ovgme_builder.infrastructure.zip_format import (
@@ -23,6 +21,7 @@ from ovgme_builder.infrastructure.zip_format import (
     inspect_archive,
     open_checked_zip,
 )
+from ovgme_builder.infrastructure.zip_writer import write_classic_zip
 
 
 class ZipPackageEngine:
@@ -61,29 +60,11 @@ class ZipPackageEngine:
                 # The staged name is removed by TemporaryDirectory, leaving one link.
                 os.link(staged, destination)
             return destination
-        except (OSError, LargeZipFile) as error:
+        except OSError as error:
             raise PackageError(f"Cannot build ZIP archive: {error}") from error
 
     def _write_zip(self, destination: Path, root: Path, plan: PackagePlan) -> None:
-        stem = plan.metadata.name
-        with (
-            LimitedArchiveFile(destination, self.limits) as staged,
-            ZipFile(staged, "w", compression=self.compression, allowZip64=False) as archive,
-        ):
-            archive.writestr(f"{stem}/", b"")
-            for name, data in plan.metadata.metadata_files().items():
-                archive.writestr(name, data)
-            for entry in plan.entries:
-                source_path = root.joinpath(*entry.path.split("/"))
-                directory, size = safe_stat(source_path)
-                if directory != entry.directory or size != entry.size:
-                    raise PackageError(f"Payload changed while building: {entry.path!r}")
-                name = f"{stem}/{entry.path}"
-                if directory:
-                    archive.writestr(f"{name}/", b"")
-                else:
-                    with source_path.open("rb") as source, archive.open(name, "w") as sink:
-                        copy_exact(source, sink, entry.size)
+        write_classic_zip(destination, root, plan, self.limits, self.compression)
 
     def _verify_zip(self, path: Path, target: TargetProfile, plan: PackagePlan) -> None:
         with open_checked_zip(path, self.limits) as archive:

@@ -48,13 +48,17 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
         SESSION_COOKIE_SAMESITE="Strict",
         TRUSTED_HOSTS=["127.0.0.1", "localhost", "[::1]"],
         MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
-        MAX_FORM_PARTS=10_010,
     )
     if config is not None:
         app.config.update(config)
     limits = app.config["ARCHIVE_LIMITS"]
     if app.config["MAX_CONTENT_LENGTH"] is None:
-        app.config["MAX_CONTENT_LENGTH"] = limits.max_archive_bytes + 16 * 1024 * 1024
+        app.config["MAX_CONTENT_LENGTH"] = (
+            max(limits.max_archive_bytes, limits.max_total_bytes) + 16 * 1024 * 1024
+        )
+    if config is None or "MAX_FORM_PARTS" not in config:
+        # Uploads send one file and one relative-path field per file.
+        app.config["MAX_FORM_PARTS"] = 2 * limits.max_entries + 2
     app.extensions["ovgme_projects"] = create_project_service(
         Path(app.config["PROJECT_DATA_ROOT"]), limits
     )
