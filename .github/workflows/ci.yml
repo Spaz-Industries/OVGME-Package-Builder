@@ -44,7 +44,7 @@ jobs:
         shell: ${{ matrix.shell }}
     env:
       PIP_NO_CACHE_DIR: '1'
-      # Process-scoped policy for Windows PowerShell and setup-python child scripts.
+      # Process-scoped policy for Windows PowerShell scripts.
       # This does not change the execution policy on the runner machine.
       PSExecutionPolicyPreference: RemoteSigned
     steps:
@@ -66,8 +66,36 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
         with:
           python-version: '3.12'
+      - name: Prepare portable Python (Windows)
+        if: runner.os == 'Windows'
+        env:
+          PYTHON_VERSION: '3.12.10'
+        run: |
+          # The official CPython NuGet package is designed for CI without a
+          # system-wide installation. Avoid the MSI/registry setup that fails
+          # under the self-hosted Windows runner's service account.
+          $ProgressPreference = 'SilentlyContinue'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $version = $env:PYTHON_VERSION
+          $root = Join-Path $env:RUNNER_TEMP ('ovgme-python-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $archive = Join-Path $root 'python.zip'
+          $url = "https://api.nuget.org/v3-flatcontainer/python/$version/python.$version.nupkg"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $root
+          Remove-Item -LiteralPath $archive
+          $python = Join-Path $root 'tools\python.exe'
+          if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+            throw 'The CPython NuGet package did not contain tools\python.exe.'
+          }
+          & $python -c 'import sys, ensurepip, venv, ssl, sqlite3; assert sys.version_info[:2] == (3, 12); assert sys.maxsize > 2**32; print(sys.version)'
+          if ($LASTEXITCODE -ne 0) {
+            throw 'The portable Python runtime failed its version or module checks.'
+          }
+          Split-Path -Parent $python | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Create isolated Python environment
         run: python -m venv --clear .venv
       - name: Select isolated Python environment (Linux)
@@ -77,6 +105,8 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           (Resolve-Path -LiteralPath '.venv\Scripts').Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify isolated Python environment
+        run: python -c "import sys; assert sys.prefix != sys.base_prefix; print(sys.executable)"
       - run: python -m pip install -e '.[dev]'
       - run: python -m ruff check .
       - run: python -m ruff format --check .
