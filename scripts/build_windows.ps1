@@ -35,10 +35,12 @@ function Assert-Smoke([string]$Exe, [string]$Report) {
         throw "Packaged executable smoke test failed ($($process.ExitCode))."
     }
     $result = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
-    if ($result.status -ne 'ok' -or $result.checks -ne 6) { throw 'Incomplete smoke report.' }
+    if ($result.status -ne 'ok' -or $result.checks -ne 6 -or $result.version -ne $version) {
+        throw "Incomplete or incorrect version in smoke report (expected $version, got $($result.version))."
+    }
 }
 
-$version = (& python -c "from importlib.metadata import version; print(version('ovgme-package-builder'))").Trim()
+$version = (& python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])").Trim()
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw 'Invalid application version.' }
 $root = (Get-Location).Path
 $work = Join-Path $root 'build\desktop'
@@ -48,6 +50,8 @@ foreach ($path in @($work, $dist, $release)) {
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     New-Item -Path $path -ItemType Directory | Out-Null
 }
+$versionFile = Join-Path $work '_build_version.txt'
+$version | Set-Content -LiteralPath $versionFile -Encoding ascii
 $icon = Join-Path $work 'ovgme.ico'
 Invoke-Python scripts/make_icon.py $icon
 $freeze = @(
@@ -55,6 +59,7 @@ $freeze = @(
     '--name', 'OVGME-Package-Builder', '--icon', $icon, '--paths', 'src',
     '--distpath', $dist, '--workpath', (Join-Path $work 'pyinstaller'), '--specpath', $work,
     '--collect-data', 'ovgme_builder', '--copy-metadata', 'ovgme-package-builder',
+    '--add-data', "${versionFile}:ovgme_builder",
     '--collect-data', 'webview', '--collect-binaries', 'webview', '--copy-metadata', 'pywebview',
     '--hidden-import', 'webview.platforms.winforms', '--hidden-import', 'webview.platforms.edgechromium',
     'scripts/windows_entry.py'

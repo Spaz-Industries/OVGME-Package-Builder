@@ -14,6 +14,7 @@ from threading import Event
 from urllib.request import ProxyHandler, build_opener
 
 from ovgme_builder import create_app
+from ovgme_builder.app_version import application_version
 from ovgme_builder.desktop_server import LocalServer
 from ovgme_builder.desktop_workspace import (
     APP_DIRECTORY,
@@ -126,6 +127,7 @@ def run_desktop(state: Path, adopt: Path | None, browser: bool) -> None:
 
 def smoke_test(report: Path) -> None:
     """Test the frozen executable's actual HTTP resources without touching user files."""
+    version = application_version()
     with TemporaryDirectory(prefix="ovgme-desktop-smoke-") as folder:
         app = create_app({"PROJECT_DATA_ROOT": Path(folder) / "projects"})
         with LocalServer(app) as server:
@@ -133,7 +135,7 @@ def smoke_test(report: Path) -> None:
             for path, marker in (
                 ("health", b'"status":"ok"'),
                 ("", b"OVGME Package Builder"),
-                ("about", b"Version "),
+                ("about", f"Version {version} ".encode()),
                 ("static/app.css", b".project-card"),
                 ("static/app.js", b"initDeploymentProgress"),
                 ("static/vendor/bootstrap.min.css", b"Bootstrap"),
@@ -141,7 +143,9 @@ def smoke_test(report: Path) -> None:
                 with opener.open(server.url + path, timeout=10) as response:
                     if response.status != 200 or marker not in response.read():
                         raise RuntimeError(f"Frozen desktop smoke check failed: {path}")
-    report.write_text(json.dumps({"status": "ok", "checks": 6}), encoding="utf-8")
+    report.write_text(
+        json.dumps({"status": "ok", "checks": 6, "version": version}), encoding="utf-8"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

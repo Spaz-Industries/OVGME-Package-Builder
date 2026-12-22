@@ -15,6 +15,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 import pytest
 
 from ovgme_builder import create_app, desktop
+from ovgme_builder.app_version import application_version
 from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.desktop_server import DesktopLifecycle, LocalServer, configure_desktop
@@ -243,7 +244,11 @@ def test_browser_fallback_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 def test_headless_smoke_and_icon(tmp_path: Path) -> None:
     report = tmp_path / "smoke.json"
     assert desktop.main(["--smoke-test", str(report)]) == 0
-    assert json.loads(report.read_text()) == {"status": "ok", "checks": 6}
+    assert json.loads(report.read_text()) == {
+        "status": "ok",
+        "checks": 6,
+        "version": application_version(),
+    }
     assert desktop.main(["--smoke-test", str(tmp_path / "no" / "report")]) == 1
     icon = tmp_path / "icon.ico"
     write_icon(icon)

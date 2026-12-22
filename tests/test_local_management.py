@@ -1,4 +1,4 @@
-from importlib.metadata import version as package_version
+import tomllib
 from io import BytesIO
 from pathlib import Path
 from sqlite3 import connect
@@ -341,9 +341,10 @@ def test_menu_about_import_and_dashboard_actions(workspace: Workspace) -> None:
     client = create_app({"PROJECT_DATA_ROOT": private, "TESTING": True}).test_client()
     token = csrf(client)
     assert b"Legacy package library" in client.get("/").data
-    assert (
-        f"Version {package_version('ovgme-package-builder')}".encode() in client.get("/about").data
-    )
+    version = tomllib.loads(
+        (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    )["project"]["version"]
+    assert f"Version {version} ".encode() in client.get("/about").data
     assert client.get("/legacy").status_code == 200
     assert (
         client.post(
