@@ -214,3 +214,19 @@ support; Inno Setup installs per user without elevated privileges or automatic
 first launch. Hosted CI verifies frozen resources and actual silent install/uninstall,
 while trusted main builds use existing self-hosted labels. Windows interactive
 acceptance remains a separate release gate. Hosted security is deferred to 4B.
+
+
+### One-shot local project submissions
+
+Create, duplicate, ZIP import and legacy batch import use server-issued,
+session- and action-scoped form receipts. Claims are atomic under a lock; a
+claimed form is never reused, even after an ambiguous failure. A second form
+for the same operation cannot start while one is running. The legacy batch
+stores per-archive results in its receipt and redirects to a read-only GET;
+reloads never repeat writes. Receipts are bounded and in-memory for the
+single local process; stale/evicted or previous-process forms fail closed.
+They are not project IDs or name-based deduplication. Deliberate imports or
+copies from fresh forms still work. Hosted multi-process support will require
+shared receipt storage. UI controls are locked before any request and a
+completed dialog is dismissed before navigation, with a view-results link
+if navigation is interrupted.

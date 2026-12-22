@@ -74,76 +74,152 @@ function prettySize(bytes) {
   return amount.toFixed(amount < 10 ? 1 : 0) + " " + units[index];
 }
 
-/* Native multipart XHR streams files using the browser and exposes upload progress. */
-function transfer(url, data, controls, onComplete) {
-  const { container, progress, label, cancel, error, busy } = controls;
+/* Native multipart XHR streams files and exposes upload progress. */
+function transfer(url, data, controls) {
+  const { container, progress, label, cancel, error, busy, complete, working } = controls;
   const xhr = new XMLHttpRequest();
   container.hidden = false;
-  progress.value = 0;
-  label.textContent = "Uploading…";
+  progress.removeAttribute("value");
+  label.textContent = working || "Uploading…";
   error.textContent = "";
-  cancel.disabled = false;
+  if (cancel) cancel.disabled = false;
   busy(true);
-  xhr.open("POST", url);
-  xhr.responseType = "json";
-  xhr.setRequestHeader("Accept", "application/json");
-  xhr.setRequestHeader("X-CSRF-Token", csrf);
-  xhr.upload.onprogress = (event) => {
-    if (event.lengthComputable) {
-      progress.value = Math.round(100 * event.loaded / event.total);
-      label.textContent = "Uploading " + progress.value + "%";
-    } else {
-      progress.removeAttribute("value");
-    }
-  };
-  xhr.upload.onload = () => {
-    progress.removeAttribute("value");
-    label.textContent = "Validating and saving…";
-    cancel.disabled = true;
-  };
-  function finish(message) {
-    cancel.onclick = null;
+  let settled = false;
+  function finish(message, location) {
+    if (settled) return;
+    settled = true;
+    if (cancel) cancel.onclick = null;
     container.hidden = true;
-    busy(false);
-    if (message) error.textContent = message;
-    onComplete();
-  }
-  xhr.onload = () => {
-    if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.url) {
-      label.textContent = "Saved.";
-      window.location.assign(xhr.response.url);
+    if (location) {
+      // Completed forms stay locked even if navigation is slow or interrupted.
+      // Dismiss the dialog and expose a safe GET link before navigating.
+      complete?.(true);
+      const notice = byId("operation-notice");
+      const link = element("a", "alert-link", "View results");
+      link.href = location;
+      notice.replaceChildren(document.createTextNode("Operation completed. "), link);
+      notice.hidden = false;
+      window.location.assign(location);
     } else {
-      finish(xhr.response?.error || "The request could not be completed (HTTP " + xhr.status + ").");
+      busy(false);
+      error.textContent = message;
+      complete?.(false);
     }
-  };
-  xhr.onerror = () => finish("Connection interrupted. Reload the project before retrying.");
-  xhr.onabort = () => finish("Upload canceled. Reload before retrying if processing had started.");
-  cancel.onclick = () => xhr.abort();
-  xhr.send(data);
+  }
+  try {
+    xhr.open("POST", url);
+    xhr.responseType = "json";
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("X-CSRF-Token", csrf);
+    if (cancel) {
+      progress.value = 0;
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          progress.value = Math.round(100 * event.loaded / event.total);
+          label.textContent = "Uploading " + progress.value + "%";
+        } else {
+          progress.removeAttribute("value");
+        }
+      };
+      xhr.upload.onload = () => {
+        progress.removeAttribute("value");
+        label.textContent = "Validating and saving…";
+        cancel.disabled = true;
+      };
+      cancel.onclick = () => xhr.abort();
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.url) {
+        const location = new URL(xhr.response.url, window.location.href);
+        if (location.origin === window.location.origin) {
+          finish("", location.href);
+          return;
+        }
+      }
+      finish(xhr.response?.error || "The request could not be completed (HTTP " + xhr.status + ").");
+    };
+    xhr.onerror = () => finish("Connection interrupted. Check Projects before retrying.");
+    xhr.onabort = () => finish("Upload canceled. Check Projects before retrying if processing had started.");
+    xhr.send(cancel ? data : new URLSearchParams(data));
+  } catch {
+    finish("Could not start the request. Check Projects before retrying.");
+  }
 }
 
-function initImport() {
-  const form = document.querySelector("[data-import-form]");
-  if (!form) return;
-  const container = form.querySelector(".import-progress");
-  const submit = form.querySelector('button[type="submit"]');
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const archive = form.querySelector('input[name="archive"]').files[0];
-    const maximum = Number(form.dataset.maxArchiveBytes);
-    if (archive?.size > maximum) {
-      form.querySelector("[data-import-error]").textContent =
-        "ZIP file is " + prettySize(archive.size) + "; maximum is " + prettySize(maximum) + ".";
-      return;
-    }
-    transfer(form.action, new FormData(form), {
-      container,
-      progress: container.querySelector("progress"),
-      label: container.querySelector('[role="status"]'),
-      cancel: form.querySelector("[data-cancel-import]"),
-      error: form.querySelector("[data-import-error]"),
-      busy: (value) => { submit.disabled = value; }
-    }, () => {});
+function initOnceForms() {
+  document.querySelectorAll("[data-once-form]").forEach((form) => {
+    const ownDialog = form.closest("dialog");
+    const progressDialog = form.dataset.progressDialog ? byId(form.dataset.progressDialog) : null;
+    const container = (progressDialog || form).querySelector("[data-transfer-status]");
+    const error = form.querySelector("[data-transfer-error]");
+    const submit = form.querySelector('button[type="submit"]');
+    const cancel = form.querySelector("[data-cancel-transfer]");
+    const controls = Array.from(form.elements).filter((control) =>
+      control !== cancel && !control.disabled && control.type !== "hidden");
+    let active = false;
+    let sent = false;
+    const dialog = progressDialog || ownDialog;
+    dialog?.addEventListener("cancel", (event) => {
+      if (active) event.preventDefault();
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (active || sent) return;
+      if (form.hasAttribute("data-upload-form")) {
+        const archive = form.querySelector('input[name="archive"]').files[0];
+        const maximum = Number(form.dataset.maxArchiveBytes);
+        if (archive?.size > maximum) {
+          error.textContent = "ZIP file is " + prettySize(archive.size) +
+            "; maximum is " + prettySize(maximum) + ".";
+          return;
+        }
+      }
+      if (form.hasAttribute("data-legacy-import") &&
+          !form.querySelector('input[name="archives"]:checked')) {
+        error.textContent = "Select at least one archive to import.";
+        return;
+      }
+      // Capture values before disabling any controls, and synchronously latch.
+      const data = new FormData(form);
+      sent = true;
+      const originalLabel = submit.textContent;
+      const originalClasses = submit.className;
+      transfer(form.action, data, {
+        container,
+        progress: container.querySelector("progress"),
+        label: container.querySelector('[role="status"]'),
+        cancel,
+        error,
+        working: form.dataset.working,
+        busy: (value) => {
+          active = value;
+          form.setAttribute("aria-busy", String(value));
+          for (const control of controls) control.disabled = value;
+          // A submitted form is one-shot, even if its outcome is uncertain.
+          submit.disabled = true;
+          submit.textContent = value ? form.dataset.working : originalLabel;
+          submit.className = originalClasses;
+          if (value) {
+            submit.classList.remove("btn-primary", "btn-outline-secondary");
+            submit.classList.add("btn-secondary");
+          }
+          if (progressDialog && value) openDialog(progressDialog.id);
+        },
+        complete: (success) => {
+          active = false;
+          form.setAttribute("aria-busy", "false");
+          if (progressDialog?.open) progressDialog.close();
+          if (success) {
+            if (ownDialog?.open) ownDialog.close();
+            submit.textContent = "Completed";
+          } else {
+            const reload = element("a", "alert-link", "Reload page");
+            reload.href = window.location.pathname;
+            error.append(document.createTextNode(" "), reload);
+          }
+        },
+      });
+    });
   });
 }
 
@@ -375,8 +451,11 @@ function initEditor() {
         byId("pick-files").disabled = value;
         byId("pick-folder").disabled = value;
         layout.setAttribute("aria-busy", String(value));
+      },
+      complete: (success) => {
+        if (success) layout.setAttribute("aria-busy", "false");
       }
-    }, () => {});
+    });
   }
 
   function pick(input, trigger, folder) {
@@ -425,7 +504,7 @@ function initEditor() {
   render();
 }
 
-initImport();
+initOnceForms();
 initEditor();
 
 /* Browse local directories without uploading their contents or persisting a selection. */

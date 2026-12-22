@@ -45,6 +45,7 @@
   </dialog>
   {% endif %}
   <main id="main" class="{% block main_class %}app-main{% endblock %}">
+    <div class="alert alert-success" role="status" id="operation-notice" hidden></div>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}
         <div class="alert alert-{{ category }} flash-message" role="status">{{ message }}</div>

@@ -117,6 +117,13 @@ record the following manually before publishing:
   and drop; browse a base directory and legacy library; import and download ZIP
   through WebView2. Include a representative multi-gigabyte mod within the configured
   limits and enough free disk space for temporary/staged copies.
+- [ ] In the legacy library, select one or more sizable ZIPs and click **Import
+  selected packages**. Verify the button becomes gray and disabled immediately,
+  a progress dialog is visible, duplicate submissions are ignored, and the dialog
+  dismisses when the operation finishes. Refresh the results and confirm that only
+  the selected projects were created. The window must be safe to exit afterward.
+  If navigation fails, use **View results** rather than submit again. A failed or
+  interrupted submission requires a fresh form after checking Projects.
 - [ ] Deploy and remove to a disposable directory containing an existing file;
   verify disabled button, progress, safe cancel, restored originals and DB state.
   Attempt to close while the operation is active; it should refuse.

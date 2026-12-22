@@ -3,7 +3,7 @@ import socket
 import struct
 import sys
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
@@ -322,3 +322,24 @@ def test_native_close_veto_and_safe_exit(tmp_path: Path, monkeypatch: pytest.Mon
         desktop._native_window(server, tmp_path)
     assert settings["ALLOW_DOWNLOADS"] is True
     assert settings["ALLOW_FILE_URLS"] is False
+
+
+def test_lifecycle_releases_busy_state_if_response_cleanup_fails() -> None:
+    lifecycle = DesktopLifecycle(lambda: False)
+
+    class BrokenResponse:
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"complete"
+
+        def close(self) -> None:
+            raise OSError("response cleanup failed")
+
+    guarded = lifecycle.wrap(lambda environ, start: BrokenResponse())
+    result = guarded({}, lambda *args: None)
+    assert list(result) == [b"complete"]
+    assert not lifecycle.request_close()
+    with pytest.raises(OSError, match="response cleanup"):
+        result.close()
+    result.close()  # A second close is harmless and does not underflow the counter.
+    assert lifecycle.request_close()
+    assert lifecycle.closed.is_set()

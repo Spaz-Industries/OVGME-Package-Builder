@@ -110,7 +110,10 @@ for exported ZIPs. Keep separate projects for separate roots.
   Choose **Browse…**, navigate local drives and folders, select the folder, then **Save directory**
   (or type its absolute path). Only directory names are listed by the picker; it skips
   links and protected workspace/deployment folders. Select one or more top-level ZIPs,
-  choose destination settings and import. Each archive
+  choose destination settings and import. The import button and selection are locked
+  while the batch runs, and an indeterminate progress dialog closes when it finishes.
+  Results are a read-only GET page, so refreshing cannot replay a batch. If navigation
+  is interrupted, use **View results**; do not restart the import. Each archive
   is independently validated, original ZIPs remain unchanged, and failed imports are
   reported individually. For renamed downloads with exactly one internal mod folder, the
   importer uses that folder as the project name, reports the mismatch, and rebuilds a ZIP

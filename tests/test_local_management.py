@@ -10,6 +10,7 @@ from flask.testing import FlaskClient
 
 from ovgme_builder import create_app, create_project_service
 from ovgme_builder.application.deployments import DeploymentService
+from ovgme_builder.application.form_submissions import FormSubmissions
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.deployment import DeploymentState
@@ -324,6 +325,11 @@ def csrf(client: FlaskClient) -> str:
         return cast(str, session["csrf_token"])
 
 
+def issue(client: FlaskClient, owner: str) -> str:
+    submissions: FormSubmissions = client.application.extensions["ovgme_form_submissions"]
+    return submissions.issue(owner, "/legacy/import")
+
+
 def test_menu_about_import_and_dashboard_actions(workspace: Workspace) -> None:
     private, root, projects, deploy, _ = workspace
     legacy = root.parent / "old packages"
@@ -347,6 +353,7 @@ def test_menu_about_import_and_dashboard_actions(workspace: Workspace) -> None:
         "/legacy/import",
         data={
             "archives": ["One.zip", "Bad.zip", "Two.zip"],
+            "submission_id": issue(client, token),
             "library_root": str(legacy.resolve()),
             "target": "generic",
             "destination_root": str(root),
@@ -477,9 +484,11 @@ def test_legacy_import_highly_compressed_archive(workspace: Workspace) -> None:
         data={
             "csrf_token": token,
             "archives": archive_path.name,
+            "submission_id": issue(client, token),
             "library_root": str(root.resolve()),
             "target": "generic",
         },
+        follow_redirects=True,
     )
     assert response.status_code == 200
     assert b"Imported Synthetic." in response.data
@@ -509,14 +518,17 @@ def test_legacy_batch_import_renamed_and_descriptive_versions(workspace: Workspa
         originals[path] = path.read_bytes()
     library.configure(str(root))
     client = create_app({"PROJECT_DATA_ROOT": private, "TESTING": True}).test_client()
+    owner = csrf(client)
     response = client.post(
         "/legacy/import",
         data={
-            "csrf_token": csrf(client),
+            "csrf_token": owner,
+            "submission_id": issue(client, owner),
             "archives": [filename for filename, _, _ in cases],
             "library_root": str(root.resolve()),
             "target": "generic",
         },
+        follow_redirects=True,
     )
     assert response.status_code == 200
     assert b"Could not import" not in response.data

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import socket
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from threading import Event, Lock, Thread
 from typing import Any, cast
 
@@ -12,10 +12,32 @@ from flask import Flask
 # waitress has no published type annotations.
 from waitress import create_server
 from waitress.wasyncore import close_all
-from werkzeug.wsgi import ClosingIterator
 
 from ovgme_builder.application.deployment_jobs import DeploymentJobs
 from ovgme_builder.domain.paths import PackageError
+
+
+class _GuardedResponse:
+    """Release the request count even if application response cleanup fails."""
+
+    def __init__(self, response: Any, finished: Callable[[], None]) -> None:
+        self._response = response
+        self._finished = finished
+        self._closed = False
+
+    def __iter__(self) -> Iterator[bytes]:
+        return cast(Iterator[bytes], iter(self._response))
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close = getattr(self._response, "close", None)
+            if close is not None:
+                close()
+        finally:
+            self._finished()
 
 
 class DesktopLifecycle:
@@ -54,7 +76,7 @@ class DesktopLifecycle:
                 self._active += 1
             try:
                 response = app(environ, start_response)
-                return ClosingIterator(response, self._finished)
+                return _GuardedResponse(response, self._finished)
             except BaseException:
                 self._finished()
                 raise

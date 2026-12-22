@@ -47,6 +47,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
 
     from ovgme_builder.application.deployment_jobs import DeploymentJobs
     from ovgme_builder.application.deployments import DeploymentService
+    from ovgme_builder.application.form_submissions import FormSubmissions
     from ovgme_builder.application.legacy_archives import LegacyArchives
     from ovgme_builder.domain.limits import ArchiveLimits
     from ovgme_builder.infrastructure.deployment_files import DeploymentFiles
@@ -75,6 +76,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     root = Path(app.config["PROJECT_DATA_ROOT"]).absolute()
     projects, repository, storage = _compose(root, limits)
     app.extensions["ovgme_projects"] = projects
+    app.extensions["ovgme_form_submissions"] = FormSubmissions()
     deployments = DeploymentService(
         repository,
         storage,

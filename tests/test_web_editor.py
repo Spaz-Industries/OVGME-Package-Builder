@@ -6,6 +6,7 @@ import pytest
 from flask.testing import FlaskClient
 
 from ovgme_builder import create_app
+from ovgme_builder.application.form_submissions import FormSubmissions
 from ovgme_builder.domain.limits import ArchiveLimits
 
 
@@ -22,10 +23,21 @@ def token(client: FlaskClient) -> str:
         return value
 
 
+def issue(client: FlaskClient, csrf: str, action: str) -> str:
+    submissions: FormSubmissions = client.application.extensions["ovgme_form_submissions"]
+    return submissions.issue(csrf, action)
+
+
 def new_project(client: FlaskClient, csrf: str, name: str = "Demo") -> str:
     response = client.post(
         "/projects",
-        data={"name": name, "target": "saved_games", "version": "1.2", "csrf_token": csrf},
+        data={
+            "name": name,
+            "target": "saved_games",
+            "version": "1.2",
+            "csrf_token": csrf,
+            "submission_id": issue(client, csrf, "/projects"),
+        },
     )
     assert response.status_code == 303
     assert response.location
@@ -78,7 +90,14 @@ def test_project_editor_and_batch_api(client: FlaskClient) -> None:
         assert archive.read("Renamed/Mods/changed.txt") == b"alpha"
         assert "Renamed/Empty/" in archive.namelist()
 
-    duplicated = client.post(project + "/duplicate", data={"revision": "6", "csrf_token": csrf})
+    duplicated = client.post(
+        project + "/duplicate",
+        data={
+            "revision": "6",
+            "csrf_token": csrf,
+            "submission_id": issue(client, csrf, project + "/duplicate"),
+        },
+    )
     assert duplicated.status_code == 303
     assert duplicated.location and duplicated.location != project
     assert b"Renamed/Mods/changed.txt" in client.get(duplicated.location).data
@@ -102,7 +121,12 @@ def test_package_import(client: FlaskClient, async_request: bool, renamed: bool)
     filename = "Imported-download.zip" if renamed else "Imported.zip"
     response = client.post(
         "/import",
-        data={"archive": (source, filename), "target": "installation", "csrf_token": csrf},
+        data={
+            "archive": (source, filename),
+            "target": "installation",
+            "csrf_token": csrf,
+            "submission_id": issue(client, csrf, "/import"),
+        },
         headers={"Accept": "application/json"} if async_request else {},
     )
     if async_request:
@@ -193,7 +217,10 @@ def test_bad_import_and_unsafe_filename(client: FlaskClient) -> None:
         {"target": "saved_games", "archive": (BytesIO(b"bad"), "../escape.zip")},
         {"target": "saved_games", "archive": (BytesIO(b"bad"), "Demo.zip")},
     ):
-        response = client.post("/import", data={**data, "csrf_token": csrf})
+        response = client.post(
+            "/import",
+            data={**data, "csrf_token": csrf, "submission_id": issue(client, csrf, "/import")},
+        )
         assert response.status_code == 400
     assert b"Start your first mod package" in client.get("/").data
 
@@ -243,6 +270,7 @@ def test_metadata_html_is_escaped(client: FlaskClient) -> None:
             "target": "saved_games",
             "description": "<script>alert(1)</script>",
             "csrf_token": csrf,
+            "submission_id": issue(client, csrf, "/projects"),
         },
     )
     assert response.status_code == 303
@@ -306,7 +334,9 @@ def test_custom_destination_creation_and_import(client: FlaskClient) -> None:
         "destination_root": r"C:\Apps\MyTool",
         "csrf_token": csrf,
     }
-    created = client.post("/projects", data=data)
+    created = client.post(
+        "/projects", data={**data, "submission_id": issue(client, csrf, "/projects")}
+    )
     assert created.status_code == 303
     assert created.location
     project = created.location
@@ -339,6 +369,7 @@ def test_custom_destination_creation_and_import(client: FlaskClient) -> None:
             "destination_name": "Another App",
             "destination_root": "/some/location",
             "csrf_token": csrf,
+            "submission_id": issue(client, csrf, "/import"),
         },
     )
     assert imported.status_code == 303 and imported.location
@@ -384,6 +415,7 @@ def test_destination_reference_is_escaped(client: FlaskClient) -> None:
             "name": "Custom",
             "target": "generic",
             "csrf_token": csrf,
+            "submission_id": issue(client, csrf, "/projects"),
             "destination_name": "<script>alert(1)</script>",
             "destination_root": 'C:/Apps/"custom"',
         },

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "forms.html" import token, revision, target_select, metadata_fields, dialog_heading with context %}
+{% from "forms.html" import token, revision, target_select, metadata_fields, dialog_heading, submission, submission_progress with context %}
 {% block content %}
 <section class="dashboard-heading">
   <div>
@@ -89,25 +89,27 @@
   </section>
 {% endif %}
 <dialog class="app-dialog" id="create-dialog" aria-labelledby="create-title">
-  <form method="post" action="{{ url_for('web.create') }}">
+  <form method="post" action="{{ url_for('web.create') }}" data-once-form data-working="Creating project…">
     {{ dialog_heading('Create project', 'create-title') }}
     <div class="dialog-body">
       {{ token() }}
+      {{ submission(url_for('web.create')) }}
       {{ metadata_fields() }}
+      {{ submission_progress() }}
     </div>
     <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Create project</button></div>
   </form>
 </dialog>
 <dialog class="app-dialog" id="import-dialog" aria-labelledby="import-title">
-  <form method="post" enctype="multipart/form-data" action="{{ url_for('web.import_package') }}" data-import-form data-max-archive-bytes="{{ archive_limits.max_archive_bytes }}">
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('web.import_package') }}" data-once-form data-upload-form data-working="Importing package…" data-max-archive-bytes="{{ archive_limits.max_archive_bytes }}">
     {{ dialog_heading('Import OvGME package', 'import-title') }}
     <div class="dialog-body">
       {{ token() }}
+      {{ submission(url_for('web.import_package')) }}
       <div class="mb-3"><label class="form-label" for="archive">OvGME ZIP file</label><input class="form-control" id="archive" name="archive" type="file" accept=".zip,application/zip" required></div>
       {{ target_select('', 'import-profile') }}
       <p class="text-body-secondary small mt-3 mb-0">The original archive is not modified. Files are validated before creating the project.</p>
-      <div class="import-progress mt-3" hidden><progress max="100" aria-label="Import progress"></progress><p class="small mt-1 mb-0" role="status"></p><button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-cancel-import>Cancel upload</button></div>
-      <div class="text-danger mt-2" role="alert" data-import-error></div>
+      {{ submission_progress(true) }}
     </div>
     <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Import package</button></div>
   </form>
