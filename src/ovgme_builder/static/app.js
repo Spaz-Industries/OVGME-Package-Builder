@@ -683,6 +683,9 @@ function initDeploymentProgress() {
   document.querySelectorAll("[data-mod-form]").forEach((form) => {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const review = form.querySelector('[name="review_token"]');
+      if (review && !review.value) return;
+      const body = new FormData(form);
       prepare(form.dataset.operation);
       const trigger = document.querySelector('[data-mod-trigger="' + form.dataset.modForm + '"]');
       for (const control of [trigger, form.querySelector('[type="submit"]')]) {
@@ -696,7 +699,7 @@ function initDeploymentProgress() {
       try {
         const response = await fetch(form.action, {
           method: "POST", headers: {"Accept": "application/json", "X-CSRF-Token": csrf},
-          body: new FormData(form),
+          body,
         });
         const data = await response.json();
         if (!response.ok) {
@@ -719,3 +722,153 @@ function initDeploymentProgress() {
 }
 
 initDeploymentProgress();
+
+/* Read-only preflight and installed comparison share the same paged table. */
+const comparisonChanges = {
+  add: ["Add", "success"], replace: ["Replace", "warning"], identical: ["Identical", "secondary"],
+  remove: ["Removed from project", "warning"], changed: ["Changed", "warning"],
+  create_folder: ["Create folder", "success"], existing_folder: ["Existing folder", "secondary"],
+};
+const comparisonLive = {
+  matches: ["Matches journal", "success"], modified: ["Modified", "danger"],
+  missing: ["Missing", "danger"], unsafe: ["Cannot verify", "warning"],
+};
+
+function comparisonBadge(definition, count) {
+  const [label, color] = definition;
+  return element("span", "badge text-bg-" + color, count === undefined ? label : label + ": " + count);
+}
+
+function initComparison(panel) {
+  const dialog = panel.closest("dialog");
+  const installed = panel.dataset.comparisonMode === "installed";
+  const content = panel.querySelector("[data-comparison-content]");
+  const status = panel.querySelector("[data-comparison-status]");
+  const blockers = panel.querySelector("[data-comparison-blockers]");
+  const summary = panel.querySelector("[data-comparison-summary]");
+  const filter = panel.querySelector("[data-comparison-filter]");
+  const search = panel.querySelector("[data-comparison-search]");
+  const rows = panel.querySelector("[data-comparison-rows]");
+  const previous = panel.querySelector("[data-comparison-prev]");
+  const next = panel.querySelector("[data-comparison-next]");
+  const refresh = panel.querySelector("[data-comparison-refresh]");
+  const submit = !installed ? dialog.querySelector('[type="submit"]') : null;
+  const token = !installed ? dialog.querySelector('[name="review_token"]') : null;
+  let data = [];
+  let page = 0;
+  let pending = false;
+  const pageSize = 100;
+
+  function render() {
+    const term = search.value.toLowerCase().trim();
+    const selected = data.filter(row =>
+      (filter.value === "all" || row.change === filter.value ||
+        (filter.value === "live" && row.live && row.live !== "matches")) &&
+      (row.path.toLowerCase().includes(term) || row.detail.toLowerCase().includes(term))
+    );
+    page = Math.min(page, Math.max(0, Math.ceil(selected.length / pageSize) - 1));
+    const start = page * pageSize;
+    rows.replaceChildren(...selected.slice(start, start + pageSize).map(row => {
+      const tr = element("tr");
+      const path = element("td", "", row.path);
+      if (row.detail) path.append(element("div", "text-body-secondary small", row.detail));
+      const change = element("td");
+      change.append(comparisonBadge(comparisonChanges[row.change]));
+      tr.append(path, change);
+      if (installed) {
+        const live = element("td");
+        if (row.live) live.append(comparisonBadge(comparisonLive[row.live]));
+        else live.textContent = "—";
+        tr.append(live);
+      }
+      return tr;
+    }));
+    panel.querySelector("[data-comparison-count]").textContent = selected.length ?
+      (start + 1) + "–" + Math.min(start + pageSize, selected.length) + " of " + selected.length : "No matching paths";
+    previous.disabled = page === 0;
+    next.disabled = start + pageSize >= selected.length;
+  }
+
+  function show(result) {
+    data = result.rows;
+    const counts = new Map();
+    data.forEach(row => counts.set(row.change, (counts.get(row.change) || 0) + 1));
+    summary.replaceChildren(...Object.entries(comparisonChanges)
+      .filter(([key]) => counts.has(key))
+      .map(([key, definition]) => comparisonBadge(definition, counts.get(key))));
+    const changedLive = data.filter(row => row.live && row.live !== "matches").length;
+    if (changedLive) summary.append(comparisonBadge(["Live differences", "danger"], changedLive));
+    filter.replaceChildren(element("option", "", "All paths"));
+    filter.firstElementChild.value = "all";
+    for (const [key, definition] of Object.entries(comparisonChanges)) {
+      if (!counts.has(key)) continue;
+      const option = element("option", "", definition[0]);
+      option.value = key;
+      filter.append(option);
+    }
+    if (installed) {
+      const option = element("option", "", "Live differences");
+      option.value = "live";
+      filter.append(option);
+    }
+    const version = result.version || "unversioned";
+    panel.querySelector("[data-comparison-version]").textContent = installed ?
+      "Installed revision " + result.installed_revision + " · " + (result.installed_version || "unversioned") +
+        " → Project revision " + result.revision + " · " + version :
+      "Project revision " + result.revision + " · " + version;
+    const warning = panel.querySelector("[data-comparison-warning]");
+    warning.hidden = !result.destination_changed;
+    warning.textContent = "Project destination changed. Live comparisons use the recorded installed root.";
+    blockers.replaceChildren(...result.blockers.map(message => element("div", "", message)));
+    blockers.hidden = !result.blockers.length;
+    if (submit) {
+      token.value = result.token || "";
+      submit.disabled = !token.value || result.blockers.length > 0;
+    }
+    status.textContent = result.blockers.length ? "Deployment blocked" : "Review complete";
+    search.value = "";
+    page = 0;
+    content.hidden = false;
+    render();
+  }
+
+  async function load() {
+    if (pending) return;
+    pending = true;
+    refresh.disabled = true;
+    if (submit) { submit.disabled = true; token.value = ""; }
+    status.textContent = "Analyzing files…";
+    content.hidden = true;
+    blockers.hidden = true;
+    try {
+      const response = await fetch(panel.dataset.comparisonUrl, {
+        method: "POST", headers: {"Accept": "application/json", "X-CSRF-Token": csrf},
+        body: new URLSearchParams({revision: panel.dataset.comparisonRevision, mode: panel.dataset.comparisonMode}),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to review files.");
+      if (dialog.open) show(result);
+    } catch (error) {
+      if (dialog.open) {
+        status.textContent = "Review unavailable";
+        blockers.textContent = error.message || "Unable to review files.";
+        blockers.hidden = false;
+      }
+    } finally {
+      pending = false;
+      refresh.disabled = false;
+    }
+  }
+
+  const trigger = document.querySelector('[data-comparison-trigger][data-open-dialog="' + dialog.id + '"]');
+  if (trigger) trigger.addEventListener("click", load);
+  refresh.addEventListener("click", load);
+  for (const control of [filter, search]) {
+    control.addEventListener(control === filter ? "change" : "input", () => { page = 0; render(); });
+  }
+  search.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
+  previous.addEventListener("click", () => { page -= 1; render(); });
+  next.addEventListener("click", () => { page += 1; render(); });
+  dialog.addEventListener("close", () => { if (!dialog.open && submit) { submit.disabled = true; token.value = ""; } });
+}
+document.querySelectorAll("[data-comparison-url]").forEach(initComparison);

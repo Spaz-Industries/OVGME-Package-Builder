@@ -10,7 +10,11 @@
 | 3 follow-up — Local mod management | Journaled Deploy/Remove, legacy ZIP library and File/Help menu | Restore backups, refuse conflicts, retain state across restart, import without touching originals. |
 | 4A Windows desktop | Single-instance launcher, WebView2, Waitress loopback, persistent workspace adoption, PyInstaller and per-user Inno Setup | Frozen HTTP smoke; hosted installer/uninstaller smoke; interactive Windows acceptance and existing-workspace recovery. |
 | 4B Hosted deployment | Container/Gunicorn, auth, quota and per-user isolation | Hosted security and deployment tests; hosted release assets. |
-| 5 Advanced | Templates, version history, package repair/comparison/conflicts, batch | Feature-specific acceptance tests; no regression of core package rules. |
+| 5A Comparison and conflicts | Read-only destination review and installed revision comparison | Ownership/structural conflicts block deployment; stale review rejected before mutation; verify file-level differences. |
+| 5B Version history | Persistent revision history | Safe revision selection and restore; no change to deployed snapshot. |
+| 5C Repair | Explicit, journal-aware recovery and integrity checks | No destructive automatic repair; preserve original backups. |
+| 5D Templates | Destination and package templates | Reusable generic presets without simulator-specific assumptions. |
+| 5E Batch operations | Multi-project review and operations | Preserve ownership, progress, cancellation and recovery safeguards. |
 
 ## Phase 1 test-first strategy
 

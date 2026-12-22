@@ -426,3 +426,29 @@ def test_removal_preflight_cancel_does_not_change_installation(
     assert service.list()[project.id] == record
     assert (destination / "a.txt").read_bytes() == b"mod"
     assert (destination / "b.txt").read_bytes() == b"new"
+
+
+def test_async_deploy_rejects_stale_review(setup_job: Setup) -> None:
+    client, destination, project, service = setup_job
+    review = client.post(
+        f"/projects/{project.id}/comparison",
+        data={"revision": project.revision},
+        headers={**HEADERS, "X-CSRF-Token": token(client)},
+    )
+    assert review.status_code == 200
+    (destination / "a.txt").write_bytes(b"external")
+    response = client.post(
+        f"/projects/{project.id}/deploy",
+        data={
+            "confirm": "yes",
+            "revision": project.revision,
+            "review_token": review.get_json()["token"],
+        },
+        headers={**HEADERS, "X-CSRF-Token": token(client)},
+    )
+    assert response.status_code == 202
+    result = terminal(client, response.get_json())
+    assert result["state"] == "failed"
+    assert service.list() == {}
+    assert (destination / "a.txt").read_bytes() == b"external"
+    assert not (destination / "b.txt").exists()

@@ -162,11 +162,15 @@ class DeploymentJobs:
     def cancel(self, identity: UUID) -> JobSnapshot:
         return self._get(identity).cancel()
 
-    def start(self, project_id: UUID, revision: int) -> JobSnapshot:
+    def start(
+        self, project_id: UUID, revision: int, *, expected_review: str | None = None
+    ) -> JobSnapshot:
         return self._start(
             project_id,
             JobOperation.DEPLOY,
-            lambda progress: self._service.deploy(project_id, revision, progress),
+            lambda progress: self._service.deploy(
+                project_id, revision, progress, expected_review=expected_review
+            ),
         )
 
     def start_removal(self, project_id: UUID, identity: UUID) -> JobSnapshot:

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "forms.html" import token, revision, target_select, metadata_fields, dialog_heading, submission, submission_progress with context %}
+{% from "comparison.html" import comparison_panel %}
 {% block content %}
 <section class="dashboard-heading">
   <div>
@@ -44,9 +45,10 @@
           <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.editor', project_id=project.id) }}">Open project</a>
             {% if deployment %}
+              <button class="btn btn-sm btn-outline-secondary" data-comparison-trigger data-open-dialog="compare-{{ project.id }}" type="button">Compare</button>
               <button class="btn btn-sm btn-outline-danger" data-mod-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Remove</button>
             {% elif project.destination.root %}
-              <button class="btn btn-sm btn-success" data-mod-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Deploy</button>
+              <button class="btn btn-sm btn-success" data-mod-trigger="{{ project.id }}" data-comparison-trigger data-open-dialog="deployment-{{ project.id }}" type="button">Deploy</button>
             {% else %}
               <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.editor', project_id=project.id) }}">Configure destination</a>
               <button class="btn btn-sm btn-success" disabled type="button">Deploy</button>
@@ -55,7 +57,7 @@
         </div>
       </article>
       {% if deployment or project.destination.root %}
-      <dialog class="app-dialog" id="deployment-{{ project.id }}" aria-labelledby="deploy-title-{{ project.id }}">
+      <dialog class="app-dialog{% if not deployment %} comparison-dialog{% endif %}" id="deployment-{{ project.id }}" aria-labelledby="deploy-title-{{ project.id }}">
         <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}" data-mod-form="{{ project.id }}" data-operation="{{ 'remove' if deployment else 'deploy' }}">
           {{ dialog_heading('Remove mod' if deployment else 'Deploy mod', 'deploy-title-' ~ project.id) }}
           <div class="dialog-body">
@@ -67,12 +69,26 @@
             {% if deployment %}
             <p>Restore original files and remove files installed by this deployment. Externally changed files will block removal.</p>
             {% else %}
-            <p>Install the current project payload directly into this directory. Existing files will be backed up. The package wrapper and archive metadata will not be installed.</p>
+            <p>Review files before installing. Replaced files will be backed up; identical file bytes will not be copied. Archive metadata is excluded.</p>
+            <input type="hidden" name="review_token" value="">
+            {{ comparison_panel(project) }}
             {% endif %}
             <p class="small text-body-secondary mb-0">Close the destination application and other mod managers before continuing.</p>
           </div>
-          <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn {{ 'btn-danger' if deployment else 'btn-success' }}" type="submit">{{ 'Remove' if deployment else 'Deploy' }}</button></div>
+          <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn {{ 'btn-danger' if deployment else 'btn-success' }}" type="submit"{% if not deployment %} disabled{% endif %}>{{ 'Remove' if deployment else 'Deploy' }}</button></div>
         </form>
+      </dialog>
+      {% endif %}
+      {% if deployment %}
+      <dialog class="app-dialog comparison-dialog" id="compare-{{ project.id }}" aria-labelledby="compare-title-{{ project.id }}">
+        {{ dialog_heading('Compare installed package', 'compare-title-' ~ project.id) }}
+        <div class="dialog-body">
+          <p><strong>{{ project.metadata.name }}</strong></p>
+          <p class="destination-label">{{ deployment.root }}</p>
+          <p>Compare the current project files to the recorded installed revision. Live file differences are shown separately. No files will be changed.</p>
+          {{ comparison_panel(project, true) }}
+        </div>
+        <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Close</button></div>
       </dialog>
       {% endif %}
     {% endfor %}

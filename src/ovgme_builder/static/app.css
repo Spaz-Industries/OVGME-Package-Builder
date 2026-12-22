@@ -170,3 +170,17 @@ button.entry-name:hover { color: var(--app-accent); text-decoration: underline; 
 .folder-entry:last-child { border-bottom: 0; }
 .folder-entry::before { content: ""; flex-shrink: 0; width: 16px; height: 12px; background: #cb9c44; border-radius: 2px; box-shadow: -2px -3px 0 -1px #ebbb60; }
 .folder-entry:hover, .folder-entry:focus-visible { background: var(--app-hover); }
+
+/* Review is a snapshot; paginate all paths without creating a huge DOM. */
+.comparison-dialog { width: min(850px, calc(100% - 32px)); }
+.comparison-panel { border: 1px solid var(--app-line); border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+.comparison-summary { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.comparison-summary .badge { padding: 7px 9px; font-weight: 500; }
+.comparison-filters { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+.comparison-filters label { flex: 1 1 180px; }
+.comparison-table { max-height: min(36vh, 340px); overflow: auto; border: 1px solid var(--app-line); border-radius: 6px; }
+.comparison-table .table { --bs-table-bg: var(--app-surface); --bs-table-color: var(--app-text); --bs-table-border-color: var(--app-line); font-size: .82rem; }
+.comparison-table th { position: sticky; top: 0; background: var(--app-surface); white-space: nowrap; }
+.comparison-table td { overflow-wrap: anywhere; }
+.comparison-table td:first-child { min-width: 130px; width: 55%; }
+.comparison-blockers { max-height: 130px; overflow: auto; overflow-wrap: anywhere; }

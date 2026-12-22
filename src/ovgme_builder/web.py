@@ -322,16 +322,27 @@ def legacy_import() -> Response:
     return _mutation_response(location)
 
 
+@bp.post("/projects/<uuid:project_id>/comparison")
+def comparison(project_id: UUID) -> Response:
+    if _jobs().active() is not None:
+        raise RevisionConflict("A mod operation is already running. Return to Projects.")
+    result = _deployments().preview(
+        project_id, _revision(), installed=request.form.get("mode") == "installed"
+    )
+    return jsonify(asdict(result))
+
+
 @bp.post("/projects/<uuid:project_id>/deploy")
 def deploy(project_id: UUID) -> ResponseReturnValue:
     _confirm("Confirm deployment before continuing.")
     revision = _revision()
+    expected_review = request.form.get("review_token")
     if request.accept_mimetypes.best == "application/json":
-        job = _jobs().start(project_id, revision)
+        job = _jobs().start(project_id, revision, expected_review=expected_review)
         return _job_response(job)
     if _jobs().active() is not None:
         raise RevisionConflict("A mod operation is already running. Return to Projects.")
-    _deployments().deploy(project_id, revision)
+    _deployments().deploy(project_id, revision, expected_review=expected_review)
     flash("Mod deployed. Original files are backed up.", "success")
     return cast(Response, redirect(url_for("web.home"), code=303))
 

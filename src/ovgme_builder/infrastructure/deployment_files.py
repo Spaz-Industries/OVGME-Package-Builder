@@ -9,6 +9,13 @@ from pathlib import Path
 from tempfile import mkstemp
 from uuid import UUID, uuid4
 
+from ovgme_builder.domain.comparison import (
+    Change,
+    Comparison,
+    ComparisonRow,
+    LiveState,
+    review_token,
+)
 from ovgme_builder.domain.deployment import Deployment, DeploymentState, InstalledFile
 from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
 from ovgme_builder.domain.limits import ArchiveLimits
@@ -16,12 +23,11 @@ from ovgme_builder.domain.package import PayloadEntry
 from ovgme_builder.domain.paths import PackageError, path_parts, windows_key
 from ovgme_builder.domain.project import Project
 from ovgme_builder.infrastructure.filesystem import (
-    CHUNK_SIZE,
     directory_chain,
     iter_exact,
     safe_stat,
 )
-from ovgme_builder.infrastructure.local_paths import directory
+from ovgme_builder.infrastructure.local_paths import directory, key
 
 
 def _identity(root: Path) -> tuple[int, int]:
@@ -59,13 +65,18 @@ def _existing(root: Path, relative: str) -> tuple[bool, int] | None:
     return safe_stat(path)
 
 
-def _hash(path: Path, progress: DeploymentProgress = NO_PROGRESS) -> str:
+def _hash(
+    path: Path, progress: DeploymentProgress = NO_PROGRESS, *, expected_size: int | None = None
+) -> str:
     directory_chain(path.parent)
-    if safe_stat(path)[0]:
+    is_directory, size = safe_stat(path)
+    if is_directory:
         raise PackageError(f"Expected a regular file: {path.name}")
+    if expected_size is not None and size != expected_size:
+        raise PackageError(f"File changed while reviewing: {path.name}")
     digest = hashlib.sha256()
     with path.open("rb") as stream:
-        while chunk := stream.read(CHUNK_SIZE):
+        for chunk in iter_exact(stream, size):
             progress.checkpoint()
             digest.update(chunk)
     return digest.hexdigest()
@@ -208,6 +219,104 @@ class DeploymentFiles:
             self._limits.check_total(original_bytes)
             planned.append((entry, original_size))
         return planned, tuple(created)
+
+    def preview(
+        self,
+        project: Project,
+        root: Path,
+        payload: Path,
+        entries: tuple[PayloadEntry, ...],
+        blockers: tuple[str, ...],
+    ) -> Comparison:
+        """Inspect the exact same paths/backup limits as preparation, without staging."""
+        identity = _identity(root)
+        planned, created = self._inspect_destination(root, entries, NO_PROGRESS)
+        files = tuple(
+            self._review_file(root, payload, entry, original_size)
+            for entry, original_size in planned
+        )
+        rows = [ComparisonRow(file.path, _destination_change(file)) for file in files]
+        created_set = set(created)
+        rows.extend(
+            ComparisonRow(
+                entry.path,
+                Change.CREATE_FOLDER if entry.path in created_set else Change.EXISTING_FOLDER,
+            )
+            for entry in entries
+            if entry.directory
+        )
+        token = (
+            None
+            if blockers
+            else review_token(project.id, project.revision, str(root), identity, files, created)
+        )
+        return Comparison(
+            str(root),
+            project.revision,
+            project.metadata.version,
+            tuple(sorted(rows, key=lambda row: row.path)),
+            blockers,
+            token,
+        )
+
+    @staticmethod
+    def _review_file(
+        root: Path, payload: Path, entry: PayloadEntry, original_size: int | None
+    ) -> InstalledFile:
+        parts = path_parts(entry.path)
+        original = (
+            None
+            if original_size is None
+            else _hash(root.joinpath(*parts), expected_size=original_size)
+        )
+        return InstalledFile(
+            entry.path, _hash(payload.joinpath(*parts), expected_size=entry.size), original
+        )
+
+    def compare_installed(
+        self,
+        project: Project,
+        item: Deployment,
+        payload: Path,
+        entries: tuple[PayloadEntry, ...],
+    ) -> Comparison:
+        """Compare file bytes against the journal, independently of live modifications."""
+        root = _root(item)
+        proposed = {windows_key(entry.path): entry for entry in entries if not entry.directory}
+        budget = _LiveBudget(self._limits.max_total_bytes)
+        rows = [
+            self._compare_file(
+                root, payload, file, proposed.pop(windows_key(file.path), None), budget
+            )
+            for file in item.files
+        ]
+        rows.extend(ComparisonRow(entry.path, Change.ADD) for entry in proposed.values())
+        return Comparison(
+            item.root,
+            project.revision,
+            project.metadata.version,
+            tuple(sorted(rows, key=lambda row: row.path)),
+            installed_revision=item.revision,
+            installed_version=item.version,
+            destination_changed=project.destination.root is None
+            or key(Path(project.destination.root)) != key(root),
+        )
+
+    @staticmethod
+    def _compare_file(
+        root: Path,
+        payload: Path,
+        file: InstalledFile,
+        proposed: PayloadEntry | None,
+        budget: "_LiveBudget",
+    ) -> ComparisonRow:
+        change, detail = _installed_change(payload, file, proposed)
+        try:
+            current = budget.digest(root, file.path)
+        except (PackageError, OSError) as error:
+            return ComparisonRow(file.path, change, LiveState.UNSAFE, f"{detail} {error}".strip())
+        state = _live_state(current, file)
+        return ComparisonRow(file.path, change, state, detail)
 
     def _collect(
         self,
@@ -409,3 +518,49 @@ class DeploymentFiles:
         stage = self._stage(identity)
         directory_chain(stage)
         shutil.rmtree(stage)
+
+
+def _destination_change(file: InstalledFile) -> Change:
+    if file.original_hash is None:
+        return Change.ADD
+    return Change.IDENTICAL if file.installed_hash == file.original_hash else Change.REPLACE
+
+
+def _installed_change(
+    payload: Path, file: InstalledFile, proposed: PayloadEntry | None
+) -> tuple[Change, str]:
+    if proposed is None:
+        return Change.REMOVE, ""
+    if proposed.path != file.path:
+        return Change.CHANGED, f"Proposed spelling: {proposed.path}"
+    if (
+        _hash(payload.joinpath(*path_parts(proposed.path)), expected_size=proposed.size)
+        != file.installed_hash
+    ):
+        return Change.CHANGED, ""
+    return Change.IDENTICAL, ""
+
+
+def _live_state(current: str | None, file: InstalledFile) -> LiveState:
+    if current is None:
+        return LiveState.MISSING
+    return LiveState.MATCHES if current == file.installed_hash else LiveState.MODIFIED
+
+
+@dataclass
+class _LiveBudget:
+    """External files may have grown beyond the normal package/backup limit."""
+
+    remaining: int
+
+    def digest(self, root: Path, relative: str) -> str | None:
+        info = _existing(root, relative)
+        if info is None:
+            return None
+        directory, size = info
+        if directory:
+            raise PackageError("Installed file has been replaced by a folder.")
+        if size > self.remaining:
+            raise PackageError("Live comparison byte limit exceeded; file not read.")
+        self.remaining -= size
+        return _hash(root.joinpath(*path_parts(relative)), expected_size=size)
