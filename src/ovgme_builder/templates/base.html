@@ -17,7 +17,13 @@
       <span>OVGME<span class="brand-secondary"> Package Builder</span></span>
     </a>
     <nav class="header-actions" aria-label="Main navigation">
-      <a href="{{ url_for('web.home') }}" class="nav-link">Projects</a>
+      <details class="app-menu"><summary>File</summary><div class="menu-popover">
+        <a href="{{ url_for('web.home') }}">Projects</a>
+        <a href="{{ url_for('web.legacy') }}">Legacy package library</a>
+      </div></details>
+      <details class="app-menu"><summary>Help</summary><div class="menu-popover">
+        <a href="{{ url_for('web.about') }}">About</a>
+      </div></details>
       <button class="btn btn-sm btn-outline-secondary" id="theme-toggle" type="button" aria-pressed="false">Light theme</button>
     </nav>
   </header>
@@ -29,6 +35,6 @@
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
-  <footer class="app-footer"><span>Local workspace</span><span>No files are installed into destination applications.</span></footer>
+  <footer class="app-footer"><span>Local workspace</span><span>Local deployment requires explicit confirmation.</span></footer>
 </body>
 </html>

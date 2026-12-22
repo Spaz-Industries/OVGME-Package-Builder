@@ -43,7 +43,7 @@ Phase 1 adds domain path/metadata/limit policies, typed application operation po
 
 ## ADR-002 — Destination profiles and storage
 
-Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line display text, never a trusted input/output directory. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v2 is initialized transactionally; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
+Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line text; it becomes a destination only after explicit local confirmation and independent filesystem validation. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v3 is initialized transactionally; v1/v2 upgrade creates deployment and settings tables; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
 
 ## ADR-003 — Deployment and security boundary
 
@@ -57,9 +57,11 @@ Tests first (red-green-refactor). Use pytest including integration tests; covera
 
 ## ADR-005 — Phase 1 archive boundaries
 
-Use a single typed manifest for preview and archive writing; the importer validates the exact
-archive stem and its corresponding container before deriving the payload manifest. ZIP metadata
-is ASCII, author is rendered as human-readable README text, and missing versions are supported.
+Use a single typed manifest for preview and archive writing; the importer validates the ZIP
+stem and the sole internal container independently. A safe renamed download uses the container
+name for rebuilding; ambiguous roots remain rejected. ZIP metadata is ASCII, author is rendered
+as human-readable README text, and missing or descriptive version labels are supported.
+ASCII version labels in BOM-marked Windows text files are normalized for export.
 No native author or target-profile field is assumed.
 
 Default to stored compression (deflate is explicitly available). For classic ZIP interoperability,
@@ -160,3 +162,22 @@ uses the complete manifest for validation and export. Browser transfer progress 
 determinate when length is known; server validation/build is indeterminate. Directory
 selection cannot recover empty directories omitted by browsers; directory drag/drop
 preserves them when browser directory-entry APIs are available.
+
+## ADR-009 — Local mod lifecycle and legacy library
+
+Keep direct installation separate from package import/export. Local deployment stages a
+validated committed payload and original-file backups under a generated private ID,
+then commits the journal before replacing any live files. A second locked SQLite
+transaction serializes application writes and records completion or recovery required.
+Removal validates file hashes and all backups before changing the destination. It
+restores original bytes or deletes new files, and only removes empty created directories.
+The recorded root/revision/manifest is immutable even when the project is edited.
+Deleting a deployed project is prohibited. An interrupted deployment can be recovered
+via Remove; external changes block restoration rather than silently overwrite data.
+File-level replacement is atomic, not a multi-file filesystem or power-loss transaction.
+No hosted/server-side deployment into an arbitrary user path is supported.
+
+A local archive library setting stores a validated existing directory. The user explicitly
+selects ZIP files by their safe single-component names. Each is copied to application
+staging and sent through the same archive importer; no original ZIP is changed.
+Neither deployment state nor settings are emitted in any package.

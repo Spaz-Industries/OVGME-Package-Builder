@@ -9,7 +9,7 @@ Verified against the legacy OvGME user manual, sections **Mod structure**, **Mod
 1. Standard classic ZIP container. Use stored/deflate compression; reject ZIP64. The legacy [OvGME 1.7.4 source mirror](https://github.com/jweisner/ovgme) includes [miniz without ZIP64 support](https://github.com/jweisner/ovgme/blob/master/include/thirdparty/miniz/miniz.h). Real-client large archive interoperability still requires verification.
 2. The filename stem and sole installable root folder must match exactly. Derive both from the same canonical package name; do not add a version suffix to the download filename alone. Do not put an extra wrapper folder around the payload.
 3. The payload mirrors the selected destination root, relative to that root. The exporter must not prepend any absolute/configured base path, drive letter, application or local user directory. Preset labels, optional custom destination names and base-directory references stay in project data, never the archive.
-4. `VERSION.txt` is optional at archive root; write ASCII numeric version with one to four dot-separated components (e.g. `1`, `1.1`, `1.1.1`, `1.0.0.0`). Preserve all supplied components exactly, including leading zeroes. No leading `v` or prerelease suffix; unversioned projects and imports are allowed. The legacy [archive version reader](https://github.com/jweisner/ovgme/blob/master/src/gme_tools.cpp#L902) reads the full text for display, while the [repository version comparator](https://github.com/jweisner/ovgme/blob/master/src/gme_repo.cpp#L38) uses only the first three numeric components and treats missing components as zero. Changes to only the fourth component may therefore not trigger repository update detection.
+4. `VERSION.txt` is optional at archive root. Prefer an ASCII numeric version with dot-separated components for legacy repository comparisons, but retain printable ASCII version labels from existing mods (e.g. `v1.2-beta`, `1.1.1-DCS-2.9.34-Hotfix`, additional numeric components, and multiline notes). Normalize line endings to LF, trim outer spaces/tabs/newlines, and omit blank versions. Preserve the remaining label, including leading zeroes. Textual version display and comparison semantics in a real OvGME client remain unverified. The legacy [archive version reader](https://github.com/jweisner/ovgme/blob/master/src/gme_tools.cpp#L902) reads the full text for display, while the [repository version comparator](https://github.com/jweisner/ovgme/blob/master/src/gme_repo.cpp#L38) uses only the first three numeric components and treats missing components as zero. Changes to only the fourth component may therefore not trigger repository update detection.
 5. `README.txt` is optional at archive root, outside the payload. The manual also identifies description.txt and mod-name text files as description candidates. Prefer one conventional README on export. Author is a project field, not a verified native archive field; optionally include it as human-readable text in README. Do not invent a proprietary manifest or assume UTF-8/non-ASCII descriptions are handled correctly by legacy versions; verify encoding with client fixtures. ASCII is the initial safe export subset, with actionable validation for unsupported characters until tested.
 6. Optional root metadata is not copied into the destination application. A file under the named payload folder is installable even if named README.txt. Never silently discard a payload file because its basename looks like metadata.
 
@@ -50,7 +50,7 @@ different destination roots; never combine or automatically prepend a base direc
 
 ## Import and validation contract
 
-Match the uploaded file stem to a top-level installable container, recognizing implicit ZIP directories too. Separate recognized root metadata from payload. Validate path components, duplicates (including case-insensitive Windows collisions), file/directory conflicts, entry types, encryption, compression, size, count, and integrity before promoting the staged import. Fail for malformed or ambiguous containers or unsafe extras; an explicit future repair workflow may propose safe changes. Preserve recognized metadata or expose unsupported encoding/version to the user rather than silently normalizing. Do not extract using unvalidated paths. Reject absolute, drive/UNC, traversal, control/NUL, Windows device names, trailing dot/space and alternate data stream names. Use safe relative ZIP paths with forward slashes and controlled filenames.
+Require exactly one top-level installable container, recognizing implicit ZIP directories too. If its name differs from the uploaded ZIP stem (for example, a timestamped download), use the internal folder as the project name and notify the user. Re-export with the matching canonical filename and folder. No extra root folders or arbitrary top-level files are accepted. Separate recognized root metadata from payload. Validate path components, duplicates (including case-insensitive Windows collisions), file/directory conflicts, entry types, encryption, compression, size, count, and integrity before promoting the staged import. Fail for malformed or ambiguous containers or unsafe extras; an explicit future repair workflow may propose safe changes. Preserve recognized metadata with documented version-label normalization; expose unsupported encodings or control characters to the user. Do not extract using unvalidated paths. Reject absolute, drive/UNC, traversal, control/NUL, Windows device names, trailing dot/space and alternate data stream names. Use safe relative ZIP paths with forward slashes and controlled filenames.
 
 ## Phase 1 client verification matrix (not completed)
 
@@ -70,15 +70,17 @@ Match the uploaded file stem to a top-level installable container, recognizing i
   are rejected. Original filenames are checked before Windows normalization. Root metadata is read
   separately; payload is extracted to a private staged directory and promoted only on success.
 - The imported README text is preserved as description; author annotations remain human-readable,
-  not parsed as a supposed native field. ASCII version files may end with CR/LF; other version text
-  is rejected. Case-insensitive README/description/mod-name aliases are recognized, but ambiguity
-  is rejected. Payload names are preserved exactly and checked for conservative Windows
+  not parsed as a supposed native field. Version text supports ASCII labels, including ASCII
+  text saved with UTF-8 or UTF-16 BOMs, and is normalized to ASCII on export. Non-ASCII or unsafe
+  control characters still fail validation. Case-insensitive README/description/mod-folder/ZIP-stem
+  aliases are recognized, but ambiguity is rejected. Payload names are preserved exactly and checked for conservative Windows
   case/Unicode collisions.
 - The default engine uses stored compression; deflate is opt-in and subject to the same ratio
   limit as imports. Default ceilings: 4,000,000,000 archive bytes (about 3.73 GiB);
   3,900,000,000 total expanded bytes and per-file bytes (about 3.63 GiB), leaving space
-  for ZIP framing and metadata; 50,000 entries (including inferred folders); 250:1 per-entry
-  expansion; 1 MiB metadata; 16 MiB central directory. Configurable positive limits are
+  for ZIP framing and metadata; 50,000 entries (including inferred folders); 1,100:1 per-entry
+  expansion (allows highly repetitive valid DEFLATE payloads while enforcing the same
+  independent expanded-byte bounds); 1 MiB metadata; 16 MiB central directory. Configurable positive limits are
   bounded by the application classic ZIP ceiling. The streaming writer explicitly selects
   ZIP32 methods from [stream-zip](https://stream-zip.docs.trade.gov.uk/api/methods/) so
   offsets above Python zipfile's conservative 2 GiB threshold do not trigger ZIP64.

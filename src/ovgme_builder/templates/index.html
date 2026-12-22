@@ -15,6 +15,7 @@
 {% if projects %}
   <div class="project-grid">
     {% for project in projects %}
+      {% set deployment = deployments.get(project.id) %}
       <article class="project-card">
         <div class="d-flex align-items-start gap-3">
           <span class="package-symbol" aria-hidden="true"><span></span></span>
@@ -22,14 +23,58 @@
             <a class="project-name" href="{{ url_for('web.editor', project_id=project.id) }}">{{ project.metadata.name }}</a>
             <div class="text-body-secondary small mt-1 destination-label">{{ project.destination_label }}</div>
           </div>
-          {% if project.metadata.version %}<span class="version-tag">v{{ project.metadata.version }}</span>{% endif %}
+          {% if project.metadata.version %}<span class="version-tag" title="Version: {{ project.metadata.version }}">{{ project.metadata.version }}</span>{% endif %}
         </div>
         {% if project.metadata.description %}<p class="project-description">{{ project.metadata.description }}</p>{% else %}<p class="project-description text-body-secondary">No description</p>{% endif %}
+        <div class="deployment-status">
+          {% if deployment %}
+            {% if deployment.state.value == 'deployed' %}
+              <span class="badge text-bg-success">Deployed</span>
+              {% if deployment.revision != project.revision %}<span class="badge text-bg-warning">Project changed</span>{% endif %}
+            {% else %}<span class="badge text-bg-warning">Recovery required</span>{% endif %}
+            <span class="text-body-secondary small">Revision {{ deployment.revision }}{% if deployment.version %} · Version {{ deployment.version }}{% endif %}</span>
+            <div class="text-body-secondary small destination-label">{{ deployment.root }}</div>
+          {% else %}
+            <span class="badge text-bg-secondary">Not deployed</span>
+            {% if project.destination.root %}<div class="text-body-secondary small destination-label">{{ project.destination.root }}</div>{% endif %}
+          {% endif %}
+        </div>
         <div class="project-card-footer">
           <span class="text-body-secondary small">Updated <time datetime="{{ project.updated_at.isoformat() }}" data-local-date>{{ project.updated_at.strftime('%b %d, %Y') }} UTC</time></span>
-          <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.editor', project_id=project.id) }}">Open project</a>
+          <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.editor', project_id=project.id) }}">Open project</a>
+            {% if deployment %}
+              <button class="btn btn-sm btn-outline-danger" data-open-dialog="deployment-{{ project.id }}" type="button">Remove</button>
+            {% elif project.destination.root %}
+              <button class="btn btn-sm btn-success" data-deploy-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Deploy</button>
+            {% else %}
+              <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.editor', project_id=project.id) }}">Configure destination</a>
+              <button class="btn btn-sm btn-success" disabled type="button">Deploy</button>
+            {% endif %}
+          </div>
         </div>
       </article>
+      {% if deployment or project.destination.root %}
+      <dialog class="app-dialog" id="deployment-{{ project.id }}" aria-labelledby="deploy-title-{{ project.id }}">
+        <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}" {% if not deployment %}data-deploy-form="{{ project.id }}"{% endif %}>
+          {{ dialog_heading('Remove mod' if deployment else 'Deploy mod', 'deploy-title-' ~ project.id) }}
+          <div class="dialog-body">
+            {{ revision(project) }}
+            <input type="hidden" name="confirm" value="yes">
+            {% if deployment %}<input type="hidden" name="deployment_id" value="{{ deployment.id }}">{% endif %}
+            <p><strong>{{ project.metadata.name }}</strong></p>
+            <p class="destination-label">{{ deployment.root if deployment else project.destination.root }}</p>
+            {% if deployment %}
+            <p>Restore original files and remove files installed by this deployment. Externally changed files will block removal.</p>
+            {% else %}
+            <p>Install the current project payload directly into this directory. Existing files will be backed up. The package wrapper and archive metadata will not be installed.</p>
+            {% endif %}
+            <p class="small text-body-secondary mb-0">Close the destination application and other mod managers before continuing.</p>
+          </div>
+          <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn {{ 'btn-danger' if deployment else 'btn-success' }}" type="submit">{{ 'Remove' if deployment else 'Deploy' }}</button></div>
+        </form>
+      </dialog>
+      {% endif %}
     {% endfor %}
   </div>
 {% else %}
@@ -67,4 +112,5 @@
     <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Import package</button></div>
   </form>
 </dialog>
+{% include "deployment_progress.html" %}
 {% endblock %}

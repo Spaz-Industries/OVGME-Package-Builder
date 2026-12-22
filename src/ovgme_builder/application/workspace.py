@@ -1,0 +1,23 @@
+"""Local workspace persistence ports, shared by the archive and deployment services."""
+
+from contextlib import AbstractContextManager
+from typing import Protocol
+
+from ovgme_builder.application.projects import ProjectRecords
+from ovgme_builder.domain.deployment import Deployment, DeploymentState
+
+
+class WorkspaceRecords(ProjectRecords, Protocol):
+    def list_deployments(self) -> tuple[Deployment, ...]: ...
+    def add_deployment(self, item: Deployment) -> None: ...
+    def deployment_state(self, item: Deployment, state: DeploymentState) -> None: ...
+    def delete_deployment(self, item: Deployment) -> None: ...
+    def setting(self, key: str) -> str: ...
+    def set_setting(self, key: str, value: str) -> None: ...
+
+
+class WorkspaceRepository(Protocol):
+    def transaction(self) -> AbstractContextManager[WorkspaceRecords]: ...
+
+
+ARCHIVE_DIRECTORY = "legacy_archive_directory"

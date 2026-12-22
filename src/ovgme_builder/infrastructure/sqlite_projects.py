@@ -1,12 +1,15 @@
 """SQLite project records with versioned schema and cross-process transactions."""
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from ovgme_builder.domain.deployment import Deployment, DeploymentState, InstalledFile
 from ovgme_builder.domain.package import PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import (
@@ -17,7 +20,7 @@ from ovgme_builder.domain.project import (
 )
 from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _TARGET_VALUES = ", ".join(f"'{profile.value}'" for profile in TargetProfile)
 _CREATE_PROJECTS = f"""
 CREATE TABLE projects (
@@ -35,6 +38,36 @@ CREATE TABLE projects (
     destination_root TEXT
 )
 """
+
+
+def _create_workspace(connection: sqlite3.Connection) -> None:
+    connection.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    connection.execute("""CREATE TABLE deployments (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id),
+        id TEXT NOT NULL UNIQUE,
+        revision INTEGER NOT NULL,
+        version TEXT,
+        root TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        state TEXT NOT NULL,
+        manifest TEXT NOT NULL
+    )""")
+
+
+def _deployment(row: sqlite3.Row) -> Deployment:
+    manifest = json.loads(row["manifest"])
+    return Deployment(
+        UUID(row["id"]),
+        UUID(row["project_id"]),
+        row["revision"],
+        row["version"],
+        row["root"],
+        tuple(manifest["root_identity"]),
+        datetime.fromisoformat(row["started_at"]),
+        DeploymentState(row["state"]),
+        tuple(InstalledFile(**file) for file in manifest["files"]),
+        tuple(manifest["created_dirs"]),
+    )
 
 
 def _from_row(row: sqlite3.Row) -> Project:
@@ -119,7 +152,52 @@ class SQLiteProjectRecords:
         if result.rowcount != 1:
             raise RevisionConflict("Project has changed; reload before editing")
 
+    def list_deployments(self) -> tuple[Deployment, ...]:
+        return tuple(_deployment(row) for row in self._db.execute("SELECT * FROM deployments"))
+
+    def add_deployment(self, item: Deployment) -> None:
+        self._db.execute(
+            "INSERT INTO deployments VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                item.project_id.hex,
+                item.id.hex,
+                item.revision,
+                item.version,
+                item.root,
+                item.started_at.isoformat(),
+                item.state.value,
+                json.dumps(
+                    {
+                        "files": [asdict(file) for file in item.files],
+                        "created_dirs": item.created_dirs,
+                        "root_identity": item.root_identity,
+                    }
+                ),
+            ),
+        )
+
+    def deployment_state(self, item: Deployment, state: DeploymentState) -> None:
+        self._db.execute("UPDATE deployments SET state=? WHERE id=?", (state.value, item.id.hex))
+
+    def delete_deployment(self, item: Deployment) -> None:
+        self._db.execute("DELETE FROM deployments WHERE id=?", (item.id.hex,))
+
+    def setting(self, key: str) -> str:
+        row = self._db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return "" if row is None else str(row["value"])
+
+    def set_setting(self, key: str, value: str) -> None:
+        self._db.execute(
+            "INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) "
+            "DO UPDATE SET value=excluded.value",
+            (key, value),
+        )
+
     def delete(self, project_id: UUID, expected_revision: int) -> None:
+        if self._db.execute(
+            "SELECT 1 FROM deployments WHERE project_id=?", (project_id.hex,)
+        ).fetchone():
+            raise PackageError("Remove the deployed mod before deleting its project.")
         result = self._db.execute(
             "DELETE FROM projects WHERE id=? AND revision=?", (project_id.hex, expected_revision)
         )
@@ -137,9 +215,12 @@ class SQLiteProjectRepository:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 connection.execute(_CREATE_PROJECTS)
+                _create_workspace(connection)
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-            elif version == 1:
-                _migrate_v1(connection)
+            elif version in (1, 2):
+                if version == 1:
+                    _migrate_v1(connection)
+                _create_workspace(connection)
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
             elif version != _SCHEMA_VERSION:
                 raise PackageError(f"Unsupported project database schema version: {version}")
@@ -151,6 +232,7 @@ class SQLiteProjectRepository:
             if safe_stat(self._path)[0]:
                 raise PackageError("Project database must be a regular file")
         with closing(sqlite3.connect(self._path, timeout=30)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
             connection.row_factory = sqlite3.Row
             connection.execute("BEGIN IMMEDIATE")
             yield connection

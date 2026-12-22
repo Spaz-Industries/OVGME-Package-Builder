@@ -1,18 +1,20 @@
 from collections.abc import Iterator
 from os import environ
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 from werkzeug.serving import make_server
 
 from ovgme_builder import create_app
+from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
+from ovgme_builder.infrastructure import deployment_files
 
 
 @pytest.fixture
 def live_url(tmp_path: Path) -> Iterator[str]:
-    server = make_server("127.0.0.1", 0, create_app({"PROJECT_DATA_ROOT": tmp_path}))
+    server = make_server("127.0.0.1", 0, create_app({"PROJECT_DATA_ROOT": tmp_path / "private"}))
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -56,16 +58,14 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             dialog.get_by_label("Author").fill("Test Author")
             expect(dialog.get_by_label("Destination profile")).to_have_value("generic")
             dialog.get_by_label("Destination name (optional)").fill("Example Application")
-            dialog.get_by_label("Base directory (optional reference)").fill(r"C:\Apps\Example")
+            dialog.get_by_label("Base directory (optional)").fill(r"C:\Apps\Example")
             dialog.get_by_role("button", name="Create project").click()
             expect(page.get_by_role("heading", name="Editor Demo", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="Download ZIP")).to_be_disabled()
             expect(page.get_by_label("Destination name (optional)")).to_have_value(
                 "Example Application"
             )
-            expect(page.get_by_label("Base directory (optional reference)")).to_have_value(
-                r"C:\Apps\Example"
-            )
+            expect(page.get_by_label("Base directory (optional)")).to_have_value(r"C:\Apps\Example")
 
             # Verify browser preflight prevents a known-oversized selection before transfer.
             page.locator("#editor-layout").evaluate(
@@ -122,7 +122,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             page.get_by_label("Version").fill("1.0.0.1")
             page.get_by_label("Destination profile").select_option("installation")
             page.get_by_label("Destination name (optional)").fill("")
-            page.get_by_label("Base directory (optional reference)").fill("")
+            page.get_by_label("Base directory (optional)").fill("")
             page.get_by_role("button", name="Save properties").click()
             expect(page.get_by_role("heading", name="Final Demo", exact=True)).to_be_visible()
             expect(page.locator(".editor-meta")).to_contain_text("DCS installation directory")
@@ -162,18 +162,142 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             expect(modal.get_by_label("Destination profile")).to_have_value("generic")
             modal.get_by_label("Destination profile").select_option("msfs_community")
             modal.get_by_label("Destination name (optional)").fill("Custom Simulator")
-            modal.get_by_label("Base directory (optional reference)").fill("/sim/community")
+            modal.get_by_label("Base directory (optional)").fill("/sim/community")
             modal.get_by_role("button", name="Import package").click()
             expect(page.get_by_text("Package imported as a new project.")).to_be_visible()
             expect(page.get_by_label("Version")).to_have_value("1.0.0.1")
             expect(page.locator(".editor-meta")).to_contain_text("Custom Simulator")
             expect(page.get_by_label("Destination profile")).to_have_value("msfs_community")
-            expect(page.get_by_label("Base directory (optional reference)")).to_have_value(
-                "/sim/community"
-            )
+            expect(page.get_by_label("Base directory (optional)")).to_have_value("/sim/community")
             expect(page.get_by_text("Final Demo/Mods/renamed.txt", exact=True)).to_be_visible()
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.get_by_role("heading", name="Package properties")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         finally:
+            browser.close()
+
+
+@pytest.mark.browser
+def test_legacy_library_menu_and_local_deployment(
+    live_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zipfile import ZipFile
+
+    library = tmp_path / "legacy"
+    library.mkdir()
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    original = destination / "config.txt"
+    original.write_bytes(b"original")
+    paused, proceed = Event(), Event()
+    replace = deployment_files._replace
+
+    def pause_copy(
+        source: Path,
+        root: Path,
+        relative: str,
+        expected: str | None,
+        progress: DeploymentProgress = NO_PROGRESS,
+        expected_size: int | None = None,
+    ) -> None:
+        replace(source, root, relative, expected, progress, expected_size)
+        if progress is not NO_PROGRESS and relative == "config.txt" and not paused.is_set():
+            paused.set()
+            assert proceed.wait(15)
+
+    monkeypatch.setattr(deployment_files, "_replace", pause_copy)
+    with ZipFile(library / "Sample-download.zip", "w") as archive:
+        archive.writestr("Sample/config.txt", b"mod")
+        archive.writestr("Sample/new.txt", b"new")
+        archive.writestr("VERSION.txt", b"v1.0 Hotfix")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(live_url)
+            page.get_by_text("Help", exact=True).click()
+            page.get_by_role("link", name="About").click()
+            expect(page.get_by_role("heading", name="About OVGME Package Builder")).to_be_visible()
+            expect(page.get_by_text("Version 0.1.0", exact=False)).to_be_visible()
+            page.get_by_text("File", exact=True).click()
+            page.get_by_role("link", name="Legacy package library").click()
+            page.get_by_label("Archive directory", exact=True).fill(str(tmp_path))
+            page.get_by_role("button", name="Browse…").click()
+            picker = page.get_by_role("dialog", name="Choose archive directory")
+            expect(picker.get_by_role("button", name="legacy", exact=True)).to_be_visible()
+            expect(picker.get_by_role("button", name="private", exact=True)).to_have_count(0)
+            expect(picker.get_by_role("button", name="Select folder")).to_be_disabled()
+            picker.get_by_role("button", name="legacy", exact=True).click()
+            expect(picker.get_by_role("button", name="Select folder")).to_be_enabled()
+            picker.get_by_role("button", name="Select folder").click()
+            expect(page.get_by_label("Archive directory", exact=True)).to_have_value(
+                str(library.resolve())
+            )
+            expect(page.get_by_label("Sample-download.zip")).to_have_count(0)
+            page.get_by_role("button", name="Save directory").click()
+            expect(page.get_by_label("Sample-download.zip")).to_be_visible()
+            page.get_by_role("button", name="Browse…").click()
+            expect(picker.locator("#folder-current")).to_have_text(str(library.resolve()))
+            picker.get_by_role("button", name="Up").click()
+            expect(picker.get_by_role("button", name="legacy", exact=True)).to_be_visible()
+            picker.get_by_role("button", name="Cancel").click()
+            expect(page.get_by_label("Archive directory", exact=True)).to_have_value(
+                str(library.resolve())
+            )
+            page.get_by_label("Sample-download.zip").check()
+            page.get_by_label("Base directory (optional)").fill(str(destination))
+            page.get_by_role("button", name="Import selected packages").click()
+            expect(page.get_by_text("Imported Sample.", exact=False)).to_be_visible()
+            expect(page.get_by_text("Used internal mod folder", exact=False)).to_be_visible()
+            page.get_by_role("link", name="View projects").click()
+            card = page.locator(".project-card").filter(has_text="Sample")
+            expect(card.get_by_text("Not deployed")).to_be_visible()
+            expect(card.get_by_text("v1.0 Hotfix", exact=True)).to_be_visible()
+            card.get_by_role("button", name="Deploy").click()
+            dialog = page.get_by_role("dialog", name="Deploy mod")
+            expect(dialog.get_by_text(str(destination))).to_be_visible()
+            dialog.get_by_role("button", name="Deploy").click()
+            progress_dialog = page.get_by_role("dialog", name="Deployment progress")
+            expect(progress_dialog).to_be_visible()
+            expect(card.locator("[data-deploy-trigger]")).to_be_disabled()
+            expect(card.locator("[data-deploy-trigger]")).to_have_class("btn btn-sm btn-secondary")
+            expect(progress_dialog.get_by_text("Copying files to destination")).to_be_visible()
+            expect(progress_dialog.get_by_text("3 B / 6 B (50%)")).to_be_visible()
+            expect(progress_dialog.get_by_text("config.txt")).to_be_visible()
+            assert original.read_bytes() == b"mod"
+            # Reconnecting to Projects must resume the same operation.
+            page.reload()
+            expect(progress_dialog).to_be_visible()
+            expect(progress_dialog.get_by_text("3 B / 6 B (50%)")).to_be_visible()
+            progress_dialog.get_by_role("button", name="Cancel").click()
+            expect(
+                progress_dialog.get_by_text("Cancellation requested", exact=False)
+            ).to_be_visible()
+            proceed.set()
+            expect(progress_dialog.get_by_text("Deployment cancelled", exact=True)).to_be_visible()
+            expect(
+                progress_dialog.get_by_text("Original files restored", exact=False)
+            ).to_be_visible()
+            progress_dialog.get_by_role("link", name="Back to projects").click()
+            expect(card.get_by_text("Not deployed")).to_be_visible()
+            assert original.read_bytes() == b"original"
+            assert not (destination / "new.txt").exists()
+            card.get_by_role("button", name="Deploy").click()
+            dialog.get_by_role("button", name="Deploy").click()
+            expect(card.get_by_text("Deployed", exact=True)).to_be_visible()
+            assert original.read_bytes() == b"mod"
+            assert (destination / "new.txt").read_bytes() == b"new"
+            card.get_by_role("button", name="Remove").click()
+            page.get_by_role("dialog", name="Remove mod").get_by_role(
+                "button", name="Remove"
+            ).click()
+            expect(card.get_by_text("Not deployed")).to_be_visible()
+            assert original.read_bytes() == b"original"
+            assert not (destination / "new.txt").exists()
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        finally:
+            proceed.set()
             browser.close()

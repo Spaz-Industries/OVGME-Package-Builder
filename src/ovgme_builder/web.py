@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 from hmac import compare_digest
+from importlib.metadata import version
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
@@ -25,9 +26,12 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
+from ovgme_builder.application.deployment_jobs import DeploymentJobs
+from ovgme_builder.application.deployments import DeploymentService
+from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
-from ovgme_builder.domain.package import VERSION_PATTERN, PackageMetadata, TargetProfile
+from ovgme_builder.domain.package import PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError, validate_component
 from ovgme_builder.domain.project import (
     DESTINATION_NAME_LIMIT,
@@ -46,6 +50,18 @@ def _projects() -> ProjectService:
     return cast(ProjectService, current_app.extensions["ovgme_projects"])
 
 
+def _deployments() -> DeploymentService:
+    return cast(DeploymentService, current_app.extensions["ovgme_deployments"])
+
+
+def _jobs() -> DeploymentJobs:
+    return cast(DeploymentJobs, current_app.extensions["ovgme_deployment_jobs"])
+
+
+def _legacy() -> LegacyArchives:
+    return cast(LegacyArchives, current_app.extensions["ovgme_legacy"])
+
+
 def _limits() -> ArchiveLimits:
     return cast(ArchiveLimits, current_app.config["ARCHIVE_LIMITS"])
 
@@ -61,7 +77,6 @@ def _template_context() -> dict[str, object]:
     return {
         "csrf_token": _csrf_token,
         "archive_limits": _limits(),
-        "version_pattern": VERSION_PATTERN,
         "target_profiles": tuple(TargetProfile),
         "default_target": TargetProfile.GENERIC.value,
         "destination_name_limit": DESTINATION_NAME_LIMIT,
@@ -72,7 +87,7 @@ def _template_context() -> dict[str, object]:
 @bp.before_request
 def _local_and_csrf() -> None:
     if request.remote_addr not in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}:
-        abort(403, "The Phase 3 editor is available only on the local computer.")
+        abort(403, "The local workspace is available only on this computer.")
     if request.method == "POST":
         expected = session.get("csrf_token")
         supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
@@ -176,9 +191,9 @@ def _revision() -> int:
         raise PackageError("A project revision is required. Reload the editor.") from error
 
 
-def _confirm() -> None:
+def _confirm(message: str = "Confirm deletion before continuing.") -> None:
     if request.form.get("confirm") != "yes":
-        raise PackageError("Confirm deletion before continuing.")
+        raise PackageError(message)
 
 
 def _stream_size(stream: IO[bytes]) -> int:
@@ -195,7 +210,113 @@ def _editor_redirect(project_id: UUID, message: str) -> Response:
 
 @bp.get("/")
 def home() -> str:
-    return render_template("index.html", projects=_projects().list())
+    active_job = _jobs().active()
+    if active_job is not None:
+        return render_template("deployment_running.html", active_job=active_job)
+    return render_template(
+        "index.html", projects=_projects().list(), deployments=_deployments().list()
+    )
+
+
+@bp.get("/about")
+def about() -> str:
+    return render_template("about.html", app_version=version("ovgme-package-builder"))
+
+
+@bp.get("/legacy")
+def legacy() -> str:
+    return _legacy_page()
+
+
+def _legacy_page(results: list[tuple[str, str]] | None = None) -> str:
+    value = _legacy().configured()
+    try:
+        archives = _legacy().list(value)
+        error = None
+    except (PackageError, OSError) as exception:
+        archives = ()
+        error = str(exception)
+    return render_template(
+        "legacy.html",
+        directory=value,
+        archives=archives,
+        library_error=error,
+        results=results or [],
+    )
+
+
+@bp.post("/legacy/browse")
+def legacy_browse() -> Response:
+    listing = _legacy().browse(request.form.get("path", ""))
+    return jsonify(asdict(listing))
+
+
+@bp.post("/legacy/settings")
+def legacy_settings() -> Response:
+    _legacy().configure(request.form.get("directory", "").strip())
+    flash("Archive directory saved.", "success")
+    return cast(Response, redirect(url_for("web.legacy"), code=303))
+
+
+@bp.post("/legacy/import")
+def legacy_import() -> str:
+    names = list(dict.fromkeys(request.form.getlist("archives")))
+    if not names:
+        raise PackageError("Select at least one archive to import.")
+    if len(names) > 100:
+        raise PackageError("Select no more than 100 archives at a time.")
+    target, destination = _target(), _destination()
+    expected = request.form.get("library_root", "")
+    results = []
+    for name in names:
+        try:
+            project = _legacy().import_one(name, target, destination, expected_directory=expected)
+            message = f"Imported {project.metadata.name}."
+            if Path(name).stem != project.metadata.name:
+                message += f" Used internal mod folder rather than ZIP filename ({name})."
+            results.append(("success", message))
+        except (PackageError, OSError) as error:
+            results.append(("danger", f"Could not import {name}: {error}"))
+    return _legacy_page(results)
+
+
+@bp.post("/projects/<uuid:project_id>/deploy")
+def deploy(project_id: UUID) -> ResponseReturnValue:
+    _confirm("Confirm deployment before continuing.")
+    revision = _revision()
+    if request.accept_mimetypes.best == "application/json":
+        job = _jobs().start(project_id, revision)
+        return jsonify(
+            status_url=url_for("web.deployment_status", job_id=job.id),
+            cancel_url=url_for("web.deployment_cancel", job_id=job.id),
+        ), 202
+    if _jobs().active() is not None:
+        raise RevisionConflict("A deployment is already running. Return to Projects.")
+    _deployments().deploy(project_id, revision)
+    flash("Mod deployed. Original files are backed up.", "success")
+    return cast(Response, redirect(url_for("web.home"), code=303))
+
+
+@bp.get("/deployment-jobs/<uuid:job_id>")
+def deployment_status(job_id: UUID) -> Response:
+    return jsonify(asdict(_jobs().status(job_id)))
+
+
+@bp.post("/deployment-jobs/<uuid:job_id>/cancel")
+def deployment_cancel(job_id: UUID) -> Response:
+    return jsonify(asdict(_jobs().cancel(job_id)))
+
+
+@bp.post("/projects/<uuid:project_id>/undeploy")
+def undeploy(project_id: UUID) -> Response:
+    _confirm("Confirm removal before continuing.")
+    try:
+        identity = UUID(request.form.get("deployment_id", ""))
+    except ValueError as error:
+        raise PackageError("Reload the dashboard before removing a deployment.") from error
+    _deployments().remove(project_id, identity)
+    flash("Mod removed and original files restored.", "success")
+    return cast(Response, redirect(url_for("web.home"), code=303))
 
 
 @bp.get("/health")
@@ -294,6 +415,12 @@ def import_package() -> Response:
         with staged.open("xb") as sink:
             copy_exact(archive.stream, sink, size)
         project = _projects().import_archive(staged, target, destination=destination)
+    if Path(archive.filename).stem != project.metadata.name:
+        flash(
+            f"Imported using the internal mod folder: {project.metadata.name}. "
+            "Rebuilt ZIPs will use this name.",
+            "info",
+        )
     if request.accept_mimetypes.best == "application/json":
         flash("Package imported as a new project.", "success")
         return jsonify(url=url_for("web.editor", project_id=project.id))

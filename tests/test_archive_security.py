@@ -276,3 +276,55 @@ def test_export_count_and_missing_output_directory(tmp_path: Path) -> None:
     path = simple_zip(tmp_path / "Demo.zip")
     with pytest.raises(PackageError, match="Cannot import"):
         ZipPackageEngine().import_archive(path, TargetProfile.SAVED_GAMES, tmp_path / "missing/out")
+
+
+def test_default_highly_compressible_payload_round_trip(tmp_path: Path) -> None:
+    # Repetitive texture/cache data can legitimately achieve a ratio above 250:1.
+    path = tmp_path / "Demo.zip"
+    content = b"\0" * (2 * 1024 * 1024)
+    member = "Demo/Textures/blank.dds"
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(member, content)
+    with ZipFile(path) as archive:
+        info = archive.getinfo(member)
+        assert 250 < info.file_size / info.compress_size < 1100
+    destination = tmp_path / "destination"
+    engine = ZipPackageEngine()
+    plan = engine.import_archive(path, TargetProfile.SAVED_GAMES, destination)
+    assert (destination / "Textures/blank.dds").read_bytes() == content
+    output = tmp_path / "output"
+    output.mkdir()
+    exported = ZipPackageEngine(compression=ZIP_DEFLATED).export(destination, plan.metadata, output)
+    with ZipFile(exported) as archive:
+        assert archive.read(member) == content
+
+
+def test_high_ratio_still_respects_absolute_expansion_limits(tmp_path: Path) -> None:
+    path = tmp_path / "Demo.zip"
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("Demo/a", b"\0" * 1_000_000)
+        archive.writestr("Demo/b", b"\0" * 1_000_000)
+    reject(path, limits=ArchiveLimits(max_file_bytes=900_000), match="Entry size")
+    reject(path, limits=ArchiveLimits(max_total_bytes=1_500_000), match="Total expanded")
+
+
+def test_ratio_error_names_entry_and_limit(tmp_path: Path) -> None:
+    path = tmp_path / "Demo.zip"
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("Demo/Textures/blank.dds", b"\0" * 1_000_000)
+    reject(
+        path,
+        limits=ArchiveLimits(max_ratio=250),
+        match=r"Textures/blank\.dds.*compression ratio.*250:1",
+    )
+
+
+def test_forged_impossible_expansion_is_rejected_before_extraction(tmp_path: Path) -> None:
+    path = tmp_path / "Demo.zip"
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("Demo/a", b"a" * 1000)
+    data = bytearray(path.read_bytes())
+    central = data.index(b"PK\x01\x02")
+    struct.pack_into("<I", data, central + 24, 100_000_000)
+    path.write_bytes(data)
+    reject(path, match=r"Demo/a.*compression ratio.*1,100:1")

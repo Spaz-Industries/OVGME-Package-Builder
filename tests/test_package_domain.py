@@ -10,7 +10,22 @@ from ovgme_builder.domain.paths import PackageError, PathIndex, path_parts
 
 
 @pytest.mark.parametrize(
-    "version", ["0", "1.2", "01.2.003", "10.23.456", "1.0.0.0", "01.02.003.0004", None]
+    "version",
+    [
+        "0",
+        "1.2",
+        "01.2.003",
+        "10.23.456",
+        "1.0.0.0",
+        "01.02.003.0004",
+        "v1",
+        "1.2.3.4.5",
+        "1.2-beta",
+        "1.1.1-DCS-2.9.34-Hotfix",
+        "Release candidate 1",
+        "1.1\nDCS hotfix",
+        None,
+    ],
 )
 def test_valid_versions(version: str | None) -> None:
     metadata = PackageMetadata("Example Aircraft", TargetProfile.SAVED_GAMES, version)
@@ -19,7 +34,7 @@ def test_valid_versions(version: str | None) -> None:
         assert metadata.metadata_files()["VERSION.txt"] == version.encode("ascii")
 
 
-@pytest.mark.parametrize("version", ["", "v1", "1.2.3.4.5", "1..2", "1.2-beta", "１", "1\n", "-1"])
+@pytest.mark.parametrize("version", ["１", "1\x00", "1\x1f", "1\x7f"])
 def test_invalid_versions(version: str) -> None:
     with pytest.raises(PackageError, match="version"):
         PackageMetadata("Demo", TargetProfile.SAVED_GAMES, version)
@@ -172,3 +187,12 @@ def test_author_only_metadata_and_no_metadata() -> None:
         "README.txt": b"Author: A"
     }
     assert PackageMetadata("Demo", TargetProfile.SAVED_GAMES).metadata_files() == {}
+
+
+@pytest.mark.parametrize(
+    ("provided", "expected"),
+    [("", None), (" \t\r\n", None), (" v1.2 \r\n", "v1.2"), ("1\r\nHotfix", "1\nHotfix")],
+)
+def test_version_text_normalization(provided: str, expected: str | None) -> None:
+    metadata = PackageMetadata("Demo", TargetProfile.GENERIC, provided)
+    assert metadata.version == expected
