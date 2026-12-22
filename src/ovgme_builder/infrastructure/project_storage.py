@@ -1,14 +1,14 @@
 """Private immutable payload snapshots; database visibility is the commit point."""
 
 import shutil
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from pathlib import Path
-from typing import IO
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PayloadEntry
-from ovgme_builder.domain.paths import PackageError, PathIndex, path_parts
+from ovgme_builder.domain.paths import PackageError, PathIndex, path_parts, validate_component
+from ovgme_builder.domain.upload import UploadFile
 from ovgme_builder.infrastructure.filesystem import (
     copy_exact,
     directory_chain,
@@ -46,9 +46,7 @@ class FileProjectStorage:
         entries = tuple(
             sorted(scan_payload(self.path(payload_id), self._limits), key=lambda e: e.path)
         )
-        index = PathIndex(self._limits.max_entries)
-        for entry in entries:
-            index.add(entry.path, entry.directory)
+        self._index(entries)
         return entries
 
     def clone(self, source_id: UUID, destination_id: UUID) -> None:
@@ -65,22 +63,76 @@ class FileProjectStorage:
                 with source.joinpath(*relative).open("rb") as reader, target.open("xb") as writer:
                     copy_exact(reader, writer, entry.size)
 
-    def add_file(self, payload_id: UUID, path: str, stream: IO[bytes], size: int) -> None:
-        """Write only to an unpublished, independently owned snapshot."""
-        parts = path_parts(path)
-        if type(size) is not int or size < 0:
-            raise PackageError("Upload size must be a non-negative integer")
-        self._limits.check_entry(size, size)
+    def add_files(
+        self, payload_id: UUID, uploads: Sequence[UploadFile], folders: Sequence[str]
+    ) -> None:
+        """Validate the whole batch before writing to the unpublished snapshot."""
         entries = self.entries(payload_id)
+        index = self._index(entries)
+        for folder in folders:
+            index.add(folder, True)
+        total = sum(entry.size for entry in entries)
+        for upload in uploads:
+            index.add(upload.path, False)
+            if type(upload.size) is not int or upload.size < 0:
+                raise PackageError("Upload size must be a non-negative integer")
+            self._limits.check_entry(upload.size, upload.size)
+            total += upload.size
+            self._limits.check_total(total)
+        root = self.path(payload_id)
+        for folder in folders:
+            root.joinpath(*path_parts(folder)).mkdir(parents=True, exist_ok=True)
+        for upload in uploads:
+            target = root.joinpath(*path_parts(upload.path))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as writer:
+                copy_exact(upload.stream, writer, upload.size)
+
+    def _index(self, entries: Sequence[PayloadEntry]) -> PathIndex:
         index = PathIndex(self._limits.max_entries)
         for entry in entries:
             index.add(entry.path, entry.directory)
-        index.add(path, False)
-        self._limits.check_total(sum(entry.size for entry in entries) + size)
-        target = self.path(payload_id).joinpath(*parts)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as writer:
-            copy_exact(stream, writer, size)
+        return index
+
+    def _entry(self, entries: Sequence[PayloadEntry], path: str) -> PayloadEntry:
+        path_parts(path)
+        for entry in entries:
+            if entry.path == path:
+                return entry
+        raise PackageError("File or folder does not exist at that exact path")
+
+    def rename_entry(self, payload_id: UUID, path: str, new_name: str) -> None:
+        entries = self.entries(payload_id)
+        self._entry(entries, path)
+        validate_component(new_name)
+        parts = path_parts(path)
+        renamed = "/".join((*parts[:-1], new_name))
+        if renamed == path:
+            raise PackageError("Choose a different name")
+        # Rebuild the collision index using the new names, including descendants.
+        index = PathIndex(self._limits.max_entries)
+        for entry in entries:
+            candidate = entry.path
+            if candidate == path or candidate.startswith(path + "/"):
+                candidate = renamed + candidate[len(path) :]
+            index.add(candidate, entry.directory)
+        root = self.path(payload_id)
+        source = root.joinpath(*parts)
+        destination = root.joinpath(*path_parts(renamed))
+        # Intermediate name makes case-only renames work on Windows too.
+        temporary = source.with_name(f".rename-{uuid4().hex}")
+        require_new(temporary)
+        source.rename(temporary)
+        require_new(destination)
+        temporary.rename(destination)
+
+    def delete_entry(self, payload_id: UUID, path: str) -> None:
+        entry = self._entry(self.entries(payload_id), path)
+        target = self.path(payload_id).joinpath(*path_parts(path))
+        if entry.directory:
+            shutil.rmtree(target)
+        else:
+            target.unlink()
 
     def external_output(self, output: Path) -> None:
         directory_chain(output)

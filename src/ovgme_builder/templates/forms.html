@@ -1,0 +1,41 @@
+{% macro token() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+{%- endmacro %}
+{% macro revision(project) -%}
+{{ token() }}
+<input type="hidden" name="revision" value="{{ project.revision }}">
+{%- endmacro %}
+{% macro target_select(value='', prefix='target') -%}
+<label class="form-label" for="{{ prefix }}">Destination profile</label>
+<select class="form-select" id="{{ prefix }}" name="target" required>
+  <option value="" {% if not value %}selected{% endif %} disabled>Select destination</option>
+  <option value="saved_games" {% if value == 'saved_games' %}selected{% endif %}>DCS Saved Games</option>
+  <option value="installation" {% if value == 'installation' %}selected{% endif %}>DCS installation directory</option>
+</select>
+{%- endmacro %}
+{% macro metadata_fields(metadata=none, prefix='project') -%}
+<div class="mb-3">
+  <label class="form-label" for="{{ prefix }}-name">Package name</label>
+  <input class="form-control" id="{{ prefix }}-name" name="name" value="{{ metadata.name if metadata else '' }}" maxlength="251" placeholder="Example Aircraft" required>
+</div>
+<div class="row g-2 mb-3">
+  <div class="col-5">
+    <label class="form-label" for="{{ prefix }}-version">Version</label>
+    <input class="form-control" id="{{ prefix }}-version" name="version" value="{{ metadata.version or '' if metadata else '' }}" placeholder="1.0.0" pattern="[0-9]+(\.[0-9]+){0,2}">
+  </div>
+  <div class="col-7">
+    <label class="form-label" for="{{ prefix }}-author">Author</label>
+    <input class="form-control" id="{{ prefix }}-author" name="author" value="{{ metadata.author or '' if metadata else '' }}" placeholder="Optional">
+  </div>
+</div>
+<div class="mb-3">
+  {{ target_select(metadata.target.value if metadata else '', prefix ~ '-target') }}
+</div>
+<div class="mb-3">
+  <label class="form-label" for="{{ prefix }}-description">Description</label>
+  <textarea class="form-control" id="{{ prefix }}-description" name="description" rows="4" placeholder="Notes for users">{{ metadata.description or '' if metadata else '' }}</textarea>
+</div>
+{%- endmacro %}
+{% macro dialog_heading(title, id) -%}
+<div class="dialog-header"><h2 class="h5 mb-0" id="{{ id }}">{{ title }}</h2><button type="button" class="btn-close" aria-label="Close dialog" data-close-dialog></button></div>
+{%- endmacro %}

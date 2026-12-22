@@ -27,7 +27,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-ovgme_builder = ["templates/*.html"]
+ovgme_builder = ["templates/*.html", "static/*.css", "static/*.js", "static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

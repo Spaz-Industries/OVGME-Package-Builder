@@ -38,3 +38,109 @@ def test_browser_startup(live_url: str) -> None:
             assert response.json() == {"status": "ok"}
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(live_url)
+            page.get_by_role("button", name="+ New project").click()
+            dialog = page.get_by_role("dialog", name="Create project")
+            dialog.get_by_label("Package name").fill("Editor Demo")
+            dialog.get_by_label("Version").fill("1.0")
+            dialog.get_by_label("Author").fill("Test Author")
+            dialog.get_by_label("Destination profile").select_option("saved_games")
+            dialog.get_by_role("button", name="Create project").click()
+            expect(page.get_by_role("heading", name="Editor Demo", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Download ZIP")).to_be_disabled()
+
+            page.get_by_role("button", name="New folder", exact=True).click()
+            modal = page.get_by_role("dialog", name="Create folder")
+            modal.get_by_label("Folder name").fill("Mods")
+            modal.get_by_role("button", name="Create folder").click()
+            workspace = page.locator(".workspace-table")
+            workspace.get_by_role("button", name="Mods", exact=True).click()
+
+            page.locator("#file-picker").set_input_files(
+                {"name": "entry.txt", "mimeType": "text/plain", "buffer": b"fixture"}
+            )
+            expect(workspace.get_by_text("entry.txt", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Download ZIP")).to_be_enabled()
+
+            folder = tmp_path / "Textures"
+            folder.mkdir()
+            (folder / "sample.txt").write_bytes(b"texture")
+            page.locator("#folder-picker").set_input_files(str(folder))
+            expect(workspace.get_by_role("button", name="Textures", exact=True)).to_be_visible()
+
+            transfer = page.evaluate_handle(
+                """() => {
+                    const data = new DataTransfer();
+                    data.items.add(new File(["dragged"], "dropped.txt", {type:"text/plain"}));
+                    return data;
+                }"""
+            )
+            page.locator("#drop-zone").dispatch_event("drop", {"dataTransfer": transfer})
+            expect(workspace.get_by_text("dropped.txt", exact=True)).to_be_visible()
+
+            workspace.get_by_role("button", name="Rename entry.txt").click()
+            modal = page.get_by_role("dialog", name="Rename item")
+            modal.get_by_label("New name").fill("renamed.txt")
+            modal.get_by_role("button", name="Rename", exact=True).click()
+            expect(workspace.get_by_text("renamed.txt", exact=True)).to_be_visible()
+            workspace.get_by_role("button", name="Delete dropped.txt").click()
+            modal = page.get_by_role("dialog", name="Delete item")
+            modal.get_by_label("Confirm deletion").check()
+            modal.get_by_role("button", name="Delete item").click()
+            expect(workspace.get_by_text("dropped.txt", exact=True)).to_have_count(0)
+
+            page.get_by_label("Package name").fill("Final Demo")
+            page.get_by_label("Destination profile").select_option("installation")
+            page.get_by_role("button", name="Save properties").click()
+            expect(page.get_by_role("heading", name="Final Demo", exact=True)).to_be_visible()
+            expect(page.get_by_text("Final Demo/Mods/renamed.txt", exact=True)).to_be_visible()
+            page.get_by_role("button", name="Light theme").click()
+            expect(page.locator("html")).to_have_attribute("data-bs-theme", "light")
+            separator = page.get_by_role("separator", name="Resize folder panel")
+            separator.focus()
+            separator.press("ArrowRight")
+            expect(separator).to_have_attribute("aria-valuenow", "252")
+
+            with page.expect_download() as result:
+                page.get_by_role("button", name="Download ZIP").click()
+            download = result.value
+            archive = tmp_path / download.suggested_filename
+            download.save_as(archive)
+            from zipfile import ZipFile
+
+            with ZipFile(archive) as zipped:
+                assert zipped.read("Final Demo/Mods/renamed.txt") == b"fixture"
+                assert zipped.read("Final Demo/Mods/Textures/sample.txt") == b"texture"
+                assert "Final Demo/Mods/dropped.txt" not in zipped.namelist()
+
+            original_url = page.url
+            page.get_by_role("button", name="Duplicate", exact=True).click()
+            expect(page.get_by_text("Independent project copy created.")).to_be_visible()
+            assert page.url != original_url
+            page.get_by_role("button", name="Delete", exact=True).click()
+            modal = page.get_by_role("dialog", name="Delete project")
+            modal.get_by_label("Confirm deletion").check()
+            modal.get_by_role("button", name="Delete project").click()
+            expect(page.get_by_role("heading", name="OVGME Package Builder")).to_be_visible()
+            page.get_by_role("button", name="Import ZIP").click()
+            modal = page.get_by_role("dialog", name="Import OvGME package")
+            modal.get_by_label("OvGME ZIP file").set_input_files(str(archive))
+            modal.get_by_label("Destination profile").select_option("installation")
+            modal.get_by_role("button", name="Import package").click()
+            expect(page.get_by_text("Package imported as a new project.")).to_be_visible()
+            expect(page.get_by_text("Final Demo/Mods/renamed.txt", exact=True)).to_be_visible()
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(page.get_by_role("heading", name="Package properties")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        finally:
+            browser.close()

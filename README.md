@@ -2,7 +2,7 @@
 
 A modular Python/Flask web application for building OvGME-compatible ZIP archives for DCS World. It will support Saved Games and installation-directory mods with the same package engine, using separate destination profiles. This is an independent tool, not affiliated with OvGME or Eagle Dynamics.
 
-**Status:** Phase 2 — Flask-independent package engine and persistent project services implemented. The browser still shows the foundation landing page; the dashboard and advanced editor are Phase 3 work. Real OvGME client interoperability verification remains open.
+**Status:** Phase 3 — Working local dashboard and three-panel package editor, backed by the persistent project service and validated ZIP engine. Real OvGME client interoperability and hosted deployment verification remain open.
 
 ## Development setup
 
@@ -17,7 +17,38 @@ python -m flask --app ovgme_builder run --host 127.0.0.1
 
 For Linux/macOS, use `python3.12 -m venv .venv` and `source .venv/bin/activate`, then the same pip and Flask commands. Visit http://127.0.0.1:5000/ and http://127.0.0.1:5000/health.
 
-The Flask development server is loopback-only and is not a hosted deployment. Do not expose it to a network or upload untrusted mods until the planned security and storage controls exist.
+If Windows denies access to port 5000, try another loopback port:
+```powershell
+python -m flask --app ovgme_builder run --host 127.0.0.1 --port 5001
+```
+Visit http://127.0.0.1:5001/ in that case.
+
+The Phase 3 editor is local-only. Do not expose the Flask development server to a
+network; hosted authentication, per-user isolation, quotas and deployment are Phase 4.
+
+## Using the editor
+
+1. Create a project or import an existing OvGME ZIP, and explicitly select the DCS
+   Saved Games or installation-directory profile.
+2. Navigate the folder tree, then upload individual files, choose a folder, or drag
+   files/folders into the workspace. Paths are relative to the selected DCS root.
+3. Create, rename or delete entries; destructive operations require confirmation.
+   Upload batches are atomic, and collisions never silently overwrite existing files.
+4. Save package properties to refresh the validated archive preview. When validation
+   succeeds, select **Download ZIP**. The browser streams the download; it does not
+   install anything into DCS World.
+5. Projects persist in the application's private data root. Duplicate a project to
+   make an independent editable copy. Switch between light/dark themes, and resize
+   the desktop panels with their handles or keyboard arrow keys.
+
+Bootstrap 5.3.8 CSS is bundled locally with its MIT license; the editor needs no
+CDN or internet connection. The package preview lists the first 200 archive entries
+for readability; validation and export still cover the entire package. Folder picking
+uses the browser's directory input (which does not report empty folders); folder
+drag-and-drop preserves empty directories when the browser exposes directory entries.
+Uploads show transfer progress and an indeterminate validation phase. The ZIP build
+uses the browser's ordinary download flow, not a percentage-complete server job.
+
 
 ## Quality gates
 
@@ -87,9 +118,8 @@ validated package engine. The service publishes independent payload snapshots an
 cleans abandoned snapshots on restart. The application directory is private storage,
 not a folder to edit manually. Back up the entire data root while the app is stopped.
 
-This is a **local backend**, not a hosted or authenticated upload API. Phase 3 will add
-browser endpoints, batch file/folder editing and the dashboard; Phase 4 must address
-hosted authorization and storage quotas. See [ADR-006](docs/architecture.md#adr-006--phase-2-project-transactions).
+The browser editor uses the same local service and atomic batch-edit operations.
+Phase 4 must address hosted authorization, storage quotas and production deployment. See [ADR-006](docs/architecture.md#adr-006--phase-2-project-transactions).
 
 ## Design and roadmap
 

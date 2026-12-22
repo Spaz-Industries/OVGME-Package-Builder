@@ -1,0 +1,401 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
+const parentOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+const baseName = (path) => path.split("/").at(-1);
+const joinPath = (prefix, name) => prefix ? prefix + "/" + name : name;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(className, text, handler) {
+  const node = element("button", className, text);
+  node.type = "button";
+  node.addEventListener("click", handler);
+  return node;
+}
+
+function stored(storage, key, fallback) {
+  try { return storage.getItem(key) ?? fallback; } catch { return fallback; }
+}
+
+function persist(storage, key, value) {
+  try { storage.setItem(key, value); } catch { /* Private browsing may disable storage. */ }
+}
+
+function initTheme() {
+  const toggle = byId("theme-toggle");
+  function apply(theme) {
+    document.documentElement.dataset.bsTheme = theme;
+    toggle.textContent = theme === "dark" ? "Light theme" : "Dark theme";
+    toggle.setAttribute("aria-pressed", String(theme === "light"));
+  }
+  apply(stored(localStorage, "ovgme-theme", "dark") === "light" ? "light" : "dark");
+  toggle.addEventListener("click", () => {
+    const theme = document.documentElement.dataset.bsTheme === "dark" ? "light" : "dark";
+    apply(theme);
+    persist(localStorage, "ovgme-theme", theme);
+  });
+}
+
+function openDialog(id) {
+  const dialog = byId(id);
+  if (dialog && !dialog.open) dialog.showModal();
+}
+
+document.querySelectorAll("[data-open-dialog]").forEach((trigger) => {
+  trigger.addEventListener("click", () => openDialog(trigger.dataset.openDialog));
+});
+document.querySelectorAll("[data-close-dialog]").forEach((trigger) => {
+  trigger.addEventListener("click", () => trigger.closest("dialog").close());
+});
+initTheme();
+document.querySelectorAll("time[data-local-date]").forEach((node) => {
+  const date = new Date(node.dateTime);
+  if (!Number.isNaN(date.getTime())) {
+    node.textContent = date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  }
+});
+
+function prettySize(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KB", "MB", "GB"];
+  let amount = bytes / 1024;
+  let index = 0;
+  while (amount >= 1024 && index < units.length - 1) {
+    amount /= 1024;
+    index += 1;
+  }
+  return amount.toFixed(amount < 10 ? 1 : 0) + " " + units[index];
+}
+
+/* Native multipart XHR streams files using the browser and exposes upload progress. */
+function transfer(url, data, controls, onComplete) {
+  const { container, progress, label, cancel, error, busy } = controls;
+  const xhr = new XMLHttpRequest();
+  container.hidden = false;
+  progress.value = 0;
+  label.textContent = "Uploading…";
+  error.textContent = "";
+  cancel.disabled = false;
+  busy(true);
+  xhr.open("POST", url);
+  xhr.responseType = "json";
+  xhr.setRequestHeader("Accept", "application/json");
+  xhr.setRequestHeader("X-CSRF-Token", csrf);
+  xhr.upload.onprogress = (event) => {
+    if (event.lengthComputable) {
+      progress.value = Math.round(100 * event.loaded / event.total);
+      label.textContent = "Uploading " + progress.value + "%";
+    } else {
+      progress.removeAttribute("value");
+    }
+  };
+  xhr.upload.onload = () => {
+    progress.removeAttribute("value");
+    label.textContent = "Validating and saving…";
+    cancel.disabled = true;
+  };
+  function finish(message) {
+    cancel.onclick = null;
+    container.hidden = true;
+    busy(false);
+    if (message) error.textContent = message;
+    onComplete();
+  }
+  xhr.onload = () => {
+    if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.url) {
+      label.textContent = "Saved.";
+      window.location.assign(xhr.response.url);
+    } else {
+      finish(xhr.response?.error || "The request could not be completed (HTTP " + xhr.status + ").");
+    }
+  };
+  xhr.onerror = () => finish("Connection interrupted. Reload the project before retrying.");
+  xhr.onabort = () => finish("Upload canceled. Reload before retrying if processing had started.");
+  cancel.onclick = () => xhr.abort();
+  xhr.send(data);
+}
+
+function initImport() {
+  const form = document.querySelector("[data-import-form]");
+  if (!form) return;
+  const container = form.querySelector(".import-progress");
+  const submit = form.querySelector('button[type="submit"]');
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    transfer(form.action, new FormData(form), {
+      container,
+      progress: container.querySelector("progress"),
+      label: container.querySelector('[role="status"]'),
+      cancel: form.querySelector("[data-cancel-import]"),
+      error: form.querySelector("[data-import-error]"),
+      busy: (value) => { submit.disabled = value; }
+    }, () => {});
+  });
+}
+
+function readEntryFile(entry) {
+  return new Promise((resolve, reject) => entry.file(resolve, reject));
+}
+
+function readDirectory(reader) {
+  return new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+}
+
+async function gatherEntry(entry, prefix, batch) {
+  const path = joinPath(prefix, entry.name);
+  if (entry.isFile) {
+    batch.files.push({ file: await readEntryFile(entry), path });
+  } else if (entry.isDirectory) {
+    batch.folders.push(path);
+    const reader = entry.createReader();
+    let children;
+    while ((children = await readDirectory(reader)).length) {
+      for (const child of children) {
+        await gatherEntry(child, path, batch);
+      }
+    }
+  }
+}
+
+async function dropBatch(dataTransfer) {
+  const items = Array.from(dataTransfer.items || []).filter((item) => item.kind === "file");
+  const entries = items.map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+  const files = Array.from(dataTransfer.files || []);
+  if (entries.length && entries.length === items.length) {
+    const batch = { files: [], folders: [] };
+    for (const entry of entries) await gatherEntry(entry, "", batch);
+    return batch;
+  }
+  return { files: files.map((file) => ({ file, path: file.name })), folders: [] };
+}
+
+function initResizers(layout) {
+  document.querySelectorAll("[data-resize]").forEach((handle) => {
+    const tree = handle.dataset.resize === "tree";
+    const property = tree ? "--tree-width" : "--properties-width";
+    const other = tree ? "--properties-width" : "--tree-width";
+    const minimum = Number(handle.getAttribute("aria-valuemin"));
+    const maximum = Number(handle.getAttribute("aria-valuemax"));
+    function width(name) { return Number.parseFloat(getComputedStyle(layout).getPropertyValue(name)); }
+    function apply(value) {
+      const available = Math.max(minimum, layout.clientWidth - width(other) - 318);
+      const next = Math.round(Math.min(maximum, available, Math.max(minimum, value)));
+      layout.style.setProperty(property, next + "px");
+      handle.setAttribute("aria-valuenow", String(next));
+    }
+    handle.addEventListener("keydown", (event) => {
+      const direction = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (!direction) return;
+      event.preventDefault();
+      apply(width(property) + direction * (tree ? 12 : -12));
+    });
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      const start = event.clientX;
+      const initial = width(property);
+      handle.setPointerCapture(event.pointerId);
+      const move = (next) => apply(initial + (next.clientX - start) * (tree ? 1 : -1));
+      const stop = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("lostpointercapture", stop);
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("lostpointercapture", stop);
+    });
+  });
+}
+
+function initEditor() {
+  const layout = byId("editor-layout");
+  if (!layout) return;
+  const entries = JSON.parse(byId("payload-data").textContent);
+  const folders = new Set(entries.filter((entry) => entry.directory).map((entry) => entry.path));
+  const groups = new Map();
+  for (const entry of entries) {
+    const parent = parentOf(entry.path);
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push(entry);
+  }
+  const key = "ovgme-folder-" + layout.dataset.projectId;
+  let current = stored(sessionStorage, key, "");
+  while (current && !folders.has(current)) current = parentOf(current);
+  let uploading = false;
+  const error = byId("workspace-error");
+  const sizeNode = byId("total-size");
+  sizeNode.textContent = prettySize(Number(sizeNode.dataset.bytes));
+
+  function navigate(path) {
+    current = path;
+    persist(sessionStorage, key, path);
+    render();
+  }
+
+  function folderButton(path, name, depth) {
+    const node = button("tree-button", undefined, () => navigate(path));
+    node.style.paddingLeft = (8 + Math.min(depth, 12) * 12) + "px";
+    node.append(element("span", "folder-icon"), element("span", "", name));
+    if (current === path) node.setAttribute("aria-current", "page");
+    node.title = path || "Package root";
+    return node;
+  }
+
+  function renderTree() {
+    const tree = byId("folder-tree");
+    const content = document.createDocumentFragment();
+    content.append(folderButton("", "Package root", 0));
+    for (const path of Array.from(folders).sort()) {
+      content.append(folderButton(path, baseName(path), path.split("/").length));
+    }
+    tree.replaceChildren(content);
+  }
+
+  function renderBreadcrumbs() {
+    const nav = byId("breadcrumbs");
+    const nodes = [button("crumb-button", "Package root", () => navigate(""))];
+    const parts = current ? current.split("/") : [];
+    let path = "";
+    for (const part of parts) {
+      path = joinPath(path, part);
+      const target = path;
+      nodes.push(element("span", "text-body-secondary", "/"),
+        button("crumb-button", part, () => navigate(target)));
+    }
+    nav.replaceChildren(...nodes);
+  }
+
+  function rename(entry) {
+    byId("rename-path").value = entry.path;
+    byId("rename-name").value = baseName(entry.path);
+    openDialog("rename-dialog");
+    byId("rename-name").select();
+  }
+
+  function remove(entry) {
+    byId("remove-path").value = entry.path;
+    byId("remove-name").textContent = entry.path;
+    byId("confirm-item").checked = false;
+    openDialog("remove-dialog");
+  }
+
+  function renderRows() {
+    const rows = byId("file-rows");
+    const children = [...(groups.get(current) || [])].sort((a, b) =>
+      Number(b.directory) - Number(a.directory) || a.path.localeCompare(b.path)
+    );
+    const fragment = document.createDocumentFragment();
+    for (const entry of children) {
+      const row = element("tr");
+      const name = element("td");
+      const title = entry.directory
+        ? button("entry-name", undefined, () => navigate(entry.path))
+        : element("span", "entry-name");
+      title.append(element("span", entry.directory ? "folder-icon" : "file-icon"),
+        element("span", "", baseName(entry.path)));
+      name.append(title);
+      const size = element("td", "text-body-secondary text-nowrap",
+        entry.directory ? "—" : prettySize(entry.size));
+      const action = element("td");
+      const rowActions = element("div", "row-actions");
+      const renameButton = button("row-action", "Rename", () => rename(entry));
+      renameButton.setAttribute("aria-label", "Rename " + baseName(entry.path));
+      const deleteButton = button("row-action", "Delete", () => remove(entry));
+      deleteButton.setAttribute("aria-label", "Delete " + baseName(entry.path));
+      rowActions.append(renameButton, deleteButton);
+      action.append(rowActions);
+      row.append(name, size, action);
+      fragment.append(row);
+    }
+    rows.replaceChildren(fragment);
+    byId("workspace-empty").hidden = children.length !== 0;
+    byId("workspace-count").textContent = children.length + " item" + (children.length === 1 ? "" : "s");
+  }
+
+  function render() {
+    renderTree();
+    renderBreadcrumbs();
+    renderRows();
+  }
+
+  function sendBatch(batch) {
+    if (uploading) return;
+    if (!batch.files.length && !batch.folders.length) {
+      error.textContent = "No files or folders were selected.";
+      return;
+    }
+    const data = new FormData();
+    data.append("revision", layout.dataset.revision);
+    for (const item of batch.files) {
+      data.append("paths", joinPath(current, item.path));
+      data.append("files", item.file, item.file.name);
+    }
+    for (const folder of batch.folders) data.append("folders", joinPath(current, folder));
+    transfer(layout.dataset.uploadUrl, data, {
+      container: byId("transfer-status"),
+      progress: byId("transfer-progress"),
+      label: byId("transfer-label"),
+      cancel: byId("cancel-upload"),
+      error,
+      busy: (value) => {
+        uploading = value;
+        byId("pick-files").disabled = value;
+        byId("pick-folder").disabled = value;
+        layout.setAttribute("aria-busy", String(value));
+      }
+    }, () => {});
+  }
+
+  function pick(input, trigger, folder) {
+    byId(trigger).addEventListener("click", () => byId(input).click());
+    byId(input).addEventListener("change", (event) => {
+      const batch = {
+        files: Array.from(event.target.files).map((file) => ({
+          file, path: folder ? (file.webkitRelativePath || file.name) : file.name
+        })),
+        folders: []
+      };
+      event.target.value = "";
+      sendBatch(batch);
+    });
+  }
+  pick("file-picker", "pick-files", false);
+  pick("folder-picker", "pick-folder", true);
+
+  const zone = byId("drop-zone");
+  zone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    if (!uploading) zone.classList.add("dragging");
+    event.dataTransfer.dropEffect = uploading ? "none" : "copy";
+  });
+  zone.addEventListener("dragleave", () => zone.classList.remove("dragging"));
+  zone.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    zone.classList.remove("dragging");
+    if (uploading) return;
+    try { sendBatch(await dropBatch(event.dataTransfer)); }
+    catch { error.textContent = "Unable to read the dropped folder. Try the folder picker."; }
+  });
+  document.querySelectorAll("[data-new-folder]").forEach((node) => {
+    node.addEventListener("click", () => {
+      byId("new-folder-name").value = "";
+      openDialog("folder-dialog");
+    });
+  });
+  byId("folder-form").addEventListener("submit", () => {
+    byId("new-folder-path").value = joinPath(current, byId("new-folder-name").value);
+  });
+  document.querySelector("[data-export-form]").addEventListener("submit", () => {
+    byId("export-status").textContent = "Building ZIP. Your browser will start the download when ready.";
+  });
+  initResizers(layout);
+  render();
+}
+
+initImport();
+initEditor();

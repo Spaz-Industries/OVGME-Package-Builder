@@ -39,7 +39,7 @@ docs/                 # ADRs, requirements, format and roadmap
 instance/             # gitignored local application state
 ```
 
-Phase 1 adds domain path/metadata/limit policies, typed application operation ports, and a ZIP infrastructure adapter. The Flask app factory loads Flask lazily, so importing the package engine has no Flask dependency at runtime. Phase 2 adds project persistence; browser editing bindings remain Phase 3. Do not create empty abstractions merely to match the proposed layout.
+Phase 1 adds domain path/metadata/limit policies, typed application operation ports, and a ZIP infrastructure adapter. The Flask app factory loads Flask lazily, so importing the package engine has no Flask dependency at runtime. Phase 2 adds project persistence; Phase 3 adds the local browser dashboard and editor. Do not create empty abstractions merely to match the proposed layout.
 
 ## ADR-002 — Destination profiles and storage
 
@@ -117,8 +117,42 @@ Back up metadata and payloads together while the application is stopped.
 
 The local service has no user identity or tenancy model. All file reads/writes remain
 inside private UUID snapshots or in caller-controlled temporary directories for package
-import/export. The Flask adapter does not expose new HTTP endpoints in this phase.
-Single-file edits stage a complete copy, so very large or repeated edits have temporary
-disk/copy overhead. Batch editing, streaming HTTP limits, non-destructive folder edits
-and explicit confirmation UX belong to Phase 3; multiuser quotas, access control and
-improved concurrent-request handling belong to Phase 4.
+import/export. Phase 3 exposes a loopback-only Flask adapter and atomic batch/folder editing.
+A batch stages a single independent copy, so very large or repeated edits still
+have temporary disk/copy overhead. Multiuser quotas, access control and improved
+concurrent-request handling belong to Phase 4.
+
+
+## ADR-007 — Phase 3 local browser editor
+
+The Flask adapter renders an accessible Bootstrap 5 dashboard and three-panel editor
+using local static assets and vanilla JavaScript. It translates form fields and
+multipart streams into typed application calls; archive inspection, validation and
+ZIP writing remain in the package engine. A consistent project view reads metadata,
+entries and validation in one repository transaction. The workspace only reveals
+relative paths and metadata, never a raw uploaded file URL.
+
+All state changes and exports use POST, a session-bound CSRF token and an optimistic
+project revision (when applicable). Project/item deletion requires explicit confirmation.
+The editor is loopback-only, restricts trusted Host headers, uses autoescaped Jinja
+templates/JSON plus DOM textContent for file names, and supplies a restrictive CSP,
+no-store and nosniff response headers. Session cookies use HTTP-only and SameSite=Strict;
+the local session signing key is regenerated on restart (reload an existing tab).
+No TLS or authentication is implied by these controls; hosted users remain blocked.
+
+The HTTP layer bounds multipart request bytes and parts, uses Werkzeug's file spooling,
+and applies the same ArchiveLimits to metadata and ZIP uploads. For batch edits, a single
+new snapshot is cloned and the entire batch's paths, entry counts and sizes are checked
+before content is written. Rename validates all resulting descendant paths; case-only
+renames use an intermediate name inside the unpublished snapshot. File bytes stream
+through copy_exact. ZIP imports/exports use private request-scoped temporary directories;
+a download streams its file and removes temporary output when the WSGI response closes.
+Abrupt process shutdown may leave request-temporary directories; deployment cleanup,
+total workspace quotas and long-running build cancellation are Phase 4 work.
+
+The preview is recomputed from the committed revision after every save or operation.
+The UI displays the first 200 archive entries to avoid unbounded preview markup, and
+uses the complete manifest for validation and export. Browser transfer progress is
+determinate when length is known; server validation/build is indeterminate. Directory
+selection cannot recover empty directories omitted by browsers; directory drag/drop
+preserves them when browser directory-entry APIs are available.

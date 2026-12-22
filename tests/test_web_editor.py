@@ -1,0 +1,223 @@
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+from flask.testing import FlaskClient
+
+from ovgme_builder import create_app
+from ovgme_builder.domain.limits import ArchiveLimits
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> FlaskClient:
+    return create_app({"PROJECT_DATA_ROOT": tmp_path, "TESTING": True}).test_client()
+
+
+def token(client: FlaskClient) -> str:
+    client.get("/")
+    with client.session_transaction() as session:
+        value = session["csrf_token"]
+        assert isinstance(value, str)
+        return value
+
+
+def new_project(client: FlaskClient, csrf: str, name: str = "Demo") -> str:
+    response = client.post(
+        "/projects",
+        data={"name": name, "target": "saved_games", "version": "1.2", "csrf_token": csrf},
+    )
+    assert response.status_code == 303
+    assert response.location
+    return response.location
+
+
+def test_project_editor_and_batch_api(client: FlaskClient) -> None:
+    csrf = token(client)
+    project = new_project(client, csrf)
+    draft = client.get(project)
+    assert b"Package payload must contain at least one file" in draft.data
+    assert b"Download ZIP" in draft.data
+
+    response = client.post(
+        project + "/files",
+        data={
+            "revision": "1",
+            "paths": ["Mods/a.txt", "Mods/b.txt"],
+            "files": [(BytesIO(b"alpha"), "a.txt"), (BytesIO(b"beta"), "b.txt")],
+            "folders": "Empty",
+        },
+        headers={"X-CSRF-Token": csrf, "Accept": "application/json"},
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"url": project}
+    assert b"Validation passed" in client.get(project).data
+
+    for endpoint, form, revision in (
+        ("folders", {"path": "Mods/Textures"}, 2),
+        ("rename", {"path": "Mods/a.txt", "name": "changed.txt"}, 3),
+        ("remove", {"path": "Mods/b.txt", "confirm": "yes"}, 4),
+        ("metadata", {"name": "Renamed", "target": "installation", "version": "2"}, 5),
+    ):
+        result = client.post(
+            project + "/" + endpoint,
+            data={**form, "revision": str(revision), "csrf_token": csrf},
+        )
+        assert result.status_code == 303
+
+    preview = client.get(project)
+    assert b"Renamed/Mods/changed.txt" in preview.data
+    assert b"Renamed/Mods/b.txt" not in preview.data
+    assert b"DCS installation directory" in preview.data
+    download = client.post(
+        project + "/export", data={"revision": "6", "csrf_token": csrf}, buffered=True
+    )
+    assert download.status_code == 200
+    assert "Renamed.zip" in download.headers["Content-Disposition"]
+    with ZipFile(BytesIO(download.data)) as archive:
+        assert archive.read("Renamed/Mods/changed.txt") == b"alpha"
+        assert "Renamed/Empty/" in archive.namelist()
+
+    duplicated = client.post(project + "/duplicate", data={"revision": "6", "csrf_token": csrf})
+    assert duplicated.status_code == 303
+    assert duplicated.location and duplicated.location != project
+    assert b"Renamed/Mods/changed.txt" in client.get(duplicated.location).data
+    deleted = client.post(
+        project + "/delete", data={"revision": "6", "confirm": "yes", "csrf_token": csrf}
+    )
+    assert deleted.status_code == 303
+    assert client.get(project).status_code == 404
+    assert client.get(duplicated.location).status_code == 200
+
+
+@pytest.mark.parametrize("async_request", [False, True])
+def test_package_import(client: FlaskClient, async_request: bool) -> None:
+    csrf = token(client)
+    source = BytesIO()
+    with ZipFile(source, "w") as archive:
+        archive.writestr("Imported/Mods/a.txt", b"payload")
+        archive.writestr("VERSION.txt", "1")
+    source.seek(0)
+    response = client.post(
+        "/import",
+        data={"archive": (source, "Imported.zip"), "target": "installation", "csrf_token": csrf},
+        headers={"Accept": "application/json"} if async_request else {},
+    )
+    if async_request:
+        assert response.status_code == 200
+        location = response.get_json()["url"]
+    else:
+        assert response.status_code == 303
+        location = response.location
+    assert location
+    assert b"Imported/Mods/a.txt" in client.get(location).data
+
+
+def test_web_rejects_csrf_remote_host_and_unconfirmed_deletion(client: FlaskClient) -> None:
+    csrf = token(client)
+    project = new_project(client, csrf)
+    assert (
+        client.post("/projects", data={"name": "CSRF", "target": "saved_games"}).status_code == 403
+    )
+    assert client.post("/projects", data={"csrf_token": "é"}).status_code == 403
+    assert client.get("/", environ_overrides={"REMOTE_ADDR": "192.0.2.1"}).status_code == 403
+    assert client.get("/", headers={"Host": "attacker.example"}).status_code == 400
+    for route in ("delete", "remove"):
+        response = client.post(project + "/" + route, data={"revision": "1", "csrf_token": csrf})
+        assert response.status_code == 400
+    assert client.get(project).status_code == 200
+    response = client.get("/")
+    assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    ("route", "payload", "status"),
+    [
+        ("metadata", {"revision": "garbage"}, 400),
+        ("metadata", {"revision": "1", "target": "bad", "name": "X"}, 400),
+        ("metadata", {"revision": "99", "target": "saved_games", "name": "X"}, 409),
+        ("export", {"revision": "1"}, 400),
+        ("files", {"revision": "1", "paths": "a.txt"}, 400),
+        ("files", {"revision": "1"}, 400),
+        ("folders", {"revision": "1", "path": "../escape"}, 400),
+    ],
+)
+def test_invalid_mutations_are_reported(
+    client: FlaskClient, route: str, payload: dict[str, str], status: int
+) -> None:
+    csrf = token(client)
+    project = new_project(client, csrf)
+    response = client.post(
+        project + "/" + route,
+        data={**payload, "csrf_token": csrf},
+        headers={"Accept": "application/json"},
+    )
+    assert response.status_code == status
+    assert response.get_json()["error"]
+    assert b"Revision 1" in client.get(project).data
+
+
+def test_bad_import_and_unsafe_filename(client: FlaskClient) -> None:
+    csrf = token(client)
+    for data in (
+        {"target": "saved_games"},
+        {"target": "saved_games", "archive": (BytesIO(b"bad"), "../escape.zip")},
+        {"target": "saved_games", "archive": (BytesIO(b"bad"), "Demo.zip")},
+    ):
+        response = client.post("/import", data={**data, "csrf_token": csrf})
+        assert response.status_code == 400
+    assert b"Start your first mod package" in client.get("/").data
+
+
+def test_request_and_archive_limits(tmp_path: Path) -> None:
+    client = create_app(
+        {
+            "PROJECT_DATA_ROOT": tmp_path,
+            "ARCHIVE_LIMITS": ArchiveLimits(max_archive_bytes=25, max_metadata_bytes=3),
+            "MAX_CONTENT_LENGTH": 4096,
+        }
+    ).test_client()
+    csrf = token(client)
+    bigger = client.post(
+        "/import",
+        data={
+            "archive": (BytesIO(b"x" * 50), "Demo.zip"),
+            "target": "saved_games",
+            "csrf_token": csrf,
+        },
+    )
+    assert bigger.status_code == 400
+    too_large = client.post(
+        "/import",
+        data={
+            "archive": (BytesIO(b"x" * 5000), "Demo.zip"),
+            "target": "saved_games",
+            "csrf_token": csrf,
+        },
+    )
+    assert too_large.status_code == 413
+    long_description = client.post(
+        "/projects",
+        data={"name": "Demo", "target": "saved_games", "description": "long", "csrf_token": csrf},
+    )
+    assert long_description.status_code == 400
+
+
+def test_metadata_html_is_escaped(client: FlaskClient) -> None:
+    csrf = token(client)
+    response = client.post(
+        "/projects",
+        data={
+            "name": "Demo",
+            "target": "saved_games",
+            "description": "<script>alert(1)</script>",
+            "csrf_token": csrf,
+        },
+    )
+    assert response.status_code == 303
+    assert response.location
+    content = client.get(response.location).data
+    assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in content
+    assert b"<script>alert(1)</script>" not in content
