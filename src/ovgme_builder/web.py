@@ -29,7 +29,13 @@ from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import VERSION_PATTERN, PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError, validate_component
-from ovgme_builder.domain.project import ProjectNotFound, RevisionConflict
+from ovgme_builder.domain.project import (
+    DESTINATION_NAME_LIMIT,
+    DESTINATION_ROOT_LIMIT,
+    DestinationDetails,
+    ProjectNotFound,
+    RevisionConflict,
+)
 from ovgme_builder.domain.upload import UploadFile
 from ovgme_builder.infrastructure.filesystem import copy_exact
 
@@ -56,6 +62,10 @@ def _template_context() -> dict[str, object]:
         "csrf_token": _csrf_token,
         "archive_limits": _limits(),
         "version_pattern": VERSION_PATTERN,
+        "target_profiles": tuple(TargetProfile),
+        "default_target": TargetProfile.GENERIC.value,
+        "destination_name_limit": DESTINATION_NAME_LIMIT,
+        "destination_root_limit": DESTINATION_ROOT_LIMIT,
     }
 
 
@@ -139,6 +149,13 @@ def _target() -> TargetProfile:
         raise PackageError("Select a destination profile.") from error
 
 
+def _destination() -> DestinationDetails:
+    return DestinationDetails(
+        request.form.get("destination_name", "").strip() or None,
+        request.form.get("destination_root", "").strip() or None,
+    )
+
+
 def _metadata() -> PackageMetadata:
     metadata = PackageMetadata(
         name=request.form.get("name", ""),
@@ -188,7 +205,7 @@ def health() -> Response:
 
 @bp.post("/projects")
 def create() -> Response:
-    project = _projects().create(_metadata())
+    project = _projects().create(_metadata(), destination=_destination())
     return _editor_redirect(project.id, "Project created.")
 
 
@@ -207,7 +224,7 @@ def editor(project_id: UUID) -> str:
 
 @bp.post("/projects/<uuid:project_id>/metadata")
 def metadata(project_id: UUID) -> Response:
-    _projects().update(project_id, _revision(), _metadata())
+    _projects().update(project_id, _revision(), _metadata(), destination=_destination())
     return _editor_redirect(project_id, "Package properties saved.")
 
 
@@ -265,6 +282,7 @@ def remove(project_id: UUID) -> Response:
 @bp.post("/import")
 def import_package() -> Response:
     target = _target()
+    destination = _destination()
     archive = request.files.get("archive")
     if archive is None or not archive.filename:
         raise PackageError("Select an OvGME ZIP archive.")
@@ -275,7 +293,7 @@ def import_package() -> Response:
         staged = Path(temporary) / archive.filename
         with staged.open("xb") as sink:
             copy_exact(archive.stream, sink, size)
-        project = _projects().import_archive(staged, target)
+        project = _projects().import_archive(staged, target, destination=destination)
     if request.accept_mimetypes.best == "application/json":
         flash("Package imported as a new project.", "success")
         return jsonify(url=url_for("web.editor", project_id=project.id))

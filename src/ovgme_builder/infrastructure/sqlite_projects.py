@@ -9,22 +9,30 @@ from uuid import UUID
 
 from ovgme_builder.domain.package import PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError
-from ovgme_builder.domain.project import Project, ProjectNotFound, RevisionConflict
+from ovgme_builder.domain.project import (
+    DestinationDetails,
+    Project,
+    ProjectNotFound,
+    RevisionConflict,
+)
 from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
 
-_SCHEMA_VERSION = 1
-_CREATE_PROJECTS = """
+_SCHEMA_VERSION = 2
+_TARGET_VALUES = ", ".join(f"'{profile.value}'" for profile in TargetProfile)
+_CREATE_PROJECTS = f"""
 CREATE TABLE projects (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    target TEXT NOT NULL CHECK (target IN ('saved_games', 'installation')),
+    target TEXT NOT NULL CHECK (target IN ({_TARGET_VALUES})),
     version TEXT,
     description TEXT,
     author TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK (revision >= 1),
-    payload_id TEXT NOT NULL UNIQUE
+    payload_id TEXT NOT NULL UNIQUE,
+    destination_name TEXT,
+    destination_root TEXT
 )
 """
 
@@ -43,6 +51,7 @@ def _from_row(row: sqlite3.Row) -> Project:
         datetime.fromisoformat(row["updated_at"]),
         row["revision"],
         UUID(row["payload_id"]),
+        DestinationDetails(row["destination_name"], row["destination_root"]),
     )
 
 
@@ -58,7 +67,21 @@ def _values(project: Project) -> tuple[str | int | None, ...]:
         project.updated_at.isoformat(),
         project.revision,
         project.payload_id.hex,
+        project.destination.name,
+        project.destination.root,
     )
+
+
+def _migrate_v1(connection: sqlite3.Connection) -> None:
+    """Rebuild the old constrained table inside the existing IMMEDIATE transaction."""
+    connection.execute("ALTER TABLE projects RENAME TO projects_v1")
+    connection.execute(_CREATE_PROJECTS)
+    columns = (
+        "id, name, target, version, description, author, created_at, updated_at, "
+        "revision, payload_id"
+    )
+    connection.execute(f"INSERT INTO projects ({columns}) SELECT {columns} FROM projects_v1")
+    connection.execute("DROP TABLE projects_v1")
 
 
 class SQLiteProjectRecords:
@@ -81,14 +104,16 @@ class SQLiteProjectRecords:
         self._db.execute(
             "INSERT INTO projects "
             "(name, target, version, description, author, created_at, updated_at, revision, "
-            "payload_id, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "payload_id, destination_name, destination_root, id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (*_values(project), project.id.hex),
         )
 
     def update(self, project: Project, expected_revision: int) -> None:
         result = self._db.execute(
             "UPDATE projects SET name=?, target=?, version=?, description=?, author=?, "
-            "created_at=?, updated_at=?, revision=?, payload_id=? WHERE id=? AND revision=?",
+            "created_at=?, updated_at=?, revision=?, payload_id=?, destination_name=?, "
+            "destination_root=? WHERE id=? AND revision=?",
             (*_values(project), project.id.hex, expected_revision),
         )
         if result.rowcount != 1:
@@ -112,6 +137,9 @@ class SQLiteProjectRepository:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 connection.execute(_CREATE_PROJECTS)
+                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            elif version == 1:
+                _migrate_v1(connection)
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
             elif version != _SCHEMA_VERSION:
                 raise PackageError(f"Unsupported project database schema version: {version}")

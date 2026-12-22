@@ -54,10 +54,18 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             dialog.get_by_label("Package name").fill("Editor Demo")
             dialog.get_by_label("Version").fill("1.0.0.0")
             dialog.get_by_label("Author").fill("Test Author")
-            dialog.get_by_label("Destination profile").select_option("saved_games")
+            expect(dialog.get_by_label("Destination profile")).to_have_value("generic")
+            dialog.get_by_label("Destination name (optional)").fill("Example Application")
+            dialog.get_by_label("Base directory (optional reference)").fill(r"C:\Apps\Example")
             dialog.get_by_role("button", name="Create project").click()
             expect(page.get_by_role("heading", name="Editor Demo", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="Download ZIP")).to_be_disabled()
+            expect(page.get_by_label("Destination name (optional)")).to_have_value(
+                "Example Application"
+            )
+            expect(page.get_by_label("Base directory (optional reference)")).to_have_value(
+                r"C:\Apps\Example"
+            )
 
             # Verify browser preflight prevents a known-oversized selection before transfer.
             page.locator("#editor-layout").evaluate(
@@ -113,8 +121,11 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             page.get_by_label("Package name").fill("Final Demo")
             page.get_by_label("Version").fill("1.0.0.1")
             page.get_by_label("Destination profile").select_option("installation")
+            page.get_by_label("Destination name (optional)").fill("")
+            page.get_by_label("Base directory (optional reference)").fill("")
             page.get_by_role("button", name="Save properties").click()
             expect(page.get_by_role("heading", name="Final Demo", exact=True)).to_be_visible()
+            expect(page.locator(".editor-meta")).to_contain_text("DCS installation directory")
             expect(page.get_by_text("Final Demo/Mods/renamed.txt", exact=True)).to_be_visible()
             page.get_by_role("button", name="Light theme").click()
             expect(page.locator("html")).to_have_attribute("data-bs-theme", "light")
@@ -148,10 +159,18 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             page.get_by_role("button", name="Import ZIP").click()
             modal = page.get_by_role("dialog", name="Import OvGME package")
             modal.get_by_label("OvGME ZIP file").set_input_files(str(archive))
-            modal.get_by_label("Destination profile").select_option("installation")
+            expect(modal.get_by_label("Destination profile")).to_have_value("generic")
+            modal.get_by_label("Destination profile").select_option("msfs_community")
+            modal.get_by_label("Destination name (optional)").fill("Custom Simulator")
+            modal.get_by_label("Base directory (optional reference)").fill("/sim/community")
             modal.get_by_role("button", name="Import package").click()
             expect(page.get_by_text("Package imported as a new project.")).to_be_visible()
             expect(page.get_by_label("Version")).to_have_value("1.0.0.1")
+            expect(page.locator(".editor-meta")).to_contain_text("Custom Simulator")
+            expect(page.get_by_label("Destination profile")).to_have_value("msfs_community")
+            expect(page.get_by_label("Base directory (optional reference)")).to_have_value(
+                "/sim/community"
+            )
             expect(page.get_by_text("Final Demo/Mods/renamed.txt", exact=True)).to_be_visible()
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.get_by_role("heading", name="Package properties")).to_be_visible()

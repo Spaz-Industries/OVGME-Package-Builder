@@ -7,7 +7,7 @@
   <div class="min-width-0">
     <a class="back-link small" href="{{ url_for('web.home') }}">← All projects</a>
     <h1>{{ project.metadata.name }}</h1>
-    <div class="editor-meta"><span>{{ 'DCS Saved Games' if project.metadata.target.value == 'saved_games' else 'DCS installation directory' }}</span><span class="meta-divider"></span><span>Revision {{ project.revision }}</span><span class="meta-divider"></span><span>{{ file_count }} file{{ 's' if file_count != 1 else '' }}</span><span class="meta-divider"></span><span id="total-size" data-bytes="{{ total_bytes }}"></span></div>
+    <div class="editor-meta"><span class="destination-label">{{ project.destination_label }}</span><span class="meta-divider"></span><span>Revision {{ project.revision }}</span><span class="meta-divider"></span><span>{{ file_count }} file{{ 's' if file_count != 1 else '' }}</span><span class="meta-divider"></span><span id="total-size" data-bytes="{{ total_bytes }}"></span></div>
   </div>
   <div class="editor-actions">
     <form method="post" action="{{ url_for('web.duplicate', project_id=project.id) }}">{{ revision(project) }}<button class="btn btn-outline-secondary" type="submit">Duplicate</button></form>
@@ -20,7 +20,7 @@
   <aside class="editor-panel tree-panel" aria-labelledby="tree-title">
     <div class="panel-header"><h2 id="tree-title">Folders</h2><button type="button" title="Create folder" aria-label="Create folder" class="btn btn-sm btn-outline-secondary" data-new-folder>+</button></div>
     <nav class="tree-content" id="folder-tree" aria-label="Package folder tree"></nav>
-    <div class="panel-bottom text-body-secondary small">Paths are relative to the selected DCS root.</div>
+    <div class="panel-bottom text-body-secondary small">Paths are relative to your configured OvGME root.</div>
   </aside>
   <button type="button" class="panel-resizer" role="separator" aria-label="Resize folder panel" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="360" aria-valuenow="240" data-resize="tree"></button>
   <section class="editor-panel workspace-panel" aria-labelledby="workspace-title">
@@ -51,7 +51,7 @@
   <aside class="editor-panel properties-panel" aria-labelledby="properties-title">
     <div class="panel-header"><h2 id="properties-title">Package properties</h2></div>
     <div class="properties-content">
-      <form method="post" action="{{ url_for('web.metadata', project_id=project.id) }}">{{ revision(project) }}{{ metadata_fields(project.metadata, 'edit') }}<button class="btn btn-primary w-100" type="submit">Save properties</button></form>
+      <form method="post" action="{{ url_for('web.metadata', project_id=project.id) }}">{{ revision(project) }}{{ metadata_fields(project.metadata, 'edit', project.destination) }}<button class="btn btn-primary w-100" type="submit">Save properties</button></form>
       <section class="preview-section" aria-labelledby="preview-title">
         <div class="d-flex justify-content-between align-items-center gap-2"><h2 id="preview-title">Package preview</h2>{% if view.plan %}<span class="validation-tag validation-ok">Ready</span>{% else %}<span class="validation-tag validation-warning">Draft</span>{% endif %}</div>
         <div class="archive-name">{{ project.metadata.filename }}</div>

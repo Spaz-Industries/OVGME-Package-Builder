@@ -87,6 +87,10 @@ def test_plan_is_canonical_and_profile_independent() -> None:
         PackageMetadata("Demo", TargetProfile.INSTALLATION, "1.2", "Information", "Author"), entries
     )
     assert saved.archive_names == installed.archive_names
+    for target in TargetProfile:
+        plan = PackagePlan(PackageMetadata("Demo", target, "1.2", "Information", "Author"), entries)
+        assert plan.archive_names == saved.archive_names
+        assert plan.metadata.metadata_files() == saved.metadata.metadata_files()
     assert saved.archive_names == (
         "Demo/",
         "VERSION.txt",

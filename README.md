@@ -1,6 +1,6 @@
 # OVGME Package Builder
 
-A modular Python/Flask web application for building OvGME-compatible ZIP archives for DCS World. It will support Saved Games and installation-directory mods with the same package engine, using separate destination profiles. This is an independent tool, not affiliated with OvGME or Eagle Dynamics.
+A modular Python/Flask web application for building OvGME-compatible ZIP archives for any application with a configured OvGME destination directory. One package engine serves generic software and games, with convenient DCS World and Microsoft Flight Simulator presets. This is an independent tool, not affiliated with OvGME or any game developer.
 
 **Status:** Phase 3 — Working local dashboard and three-panel package editor, backed by the persistent project service and validated ZIP engine. Real OvGME client interoperability and hosted deployment verification remain open.
 
@@ -28,18 +28,33 @@ network; hosted authentication, per-user isolation, quotas and deployment are Ph
 
 ## Using the editor
 
-1. Create a project or import an existing OvGME ZIP, and explicitly select the DCS
-   Saved Games or installation-directory profile.
+1. Create a project or import an existing OvGME ZIP. Generic / custom application is the
+   default; select DCS Saved Games, DCS installation directory, or Microsoft Flight
+   Simulator Community if appropriate. Optionally specify your own destination name
+   and base-directory reference.
 2. Navigate the folder tree, then upload individual files, choose a folder, or drag
-   files/folders into the workspace. Paths are relative to the selected DCS root.
+   files/folders into the workspace. Paths are relative to the root configured in OvGME.
 3. Create, rename or delete entries; destructive operations require confirmation.
    Upload batches are atomic, and collisions never silently overwrite existing files.
 4. Save package properties to refresh the validated archive preview. When validation
    succeeds, select **Download ZIP**. The browser streams the download; it does not
-   install anything into DCS World.
+   install anything into the destination application.
 5. Projects persist in the application's private data root. Duplicate a project to
    make an independent editable copy. Switch between light/dark themes, and resize
    the desktop panels with their handles or keyboard arrow keys.
+
+**Destination profiles:** a profile is an organizational preset, not an installer.
+Optional destination names and base-directory references are stored only in your local
+project and copied with duplicates. They are never resolved, accessed, or embedded in
+the ZIP. Configure the real destination within OvGME itself. A package is always relative
+to that root, regardless of the profile. Keep separate projects for separate roots.
+The MSFS preset is a directory-label convenience, not a simulator integration or a guarantee
+that every mod is compatible with MSFS.
+
+**Upgrading existing projects:** SQLite schema v1 is automatically migrated to v2
+on startup. Legacy DCS profile IDs, project IDs, revisions and payloads are preserved.
+Back up the entire application data root while the app is stopped before upgrading;
+older builds cannot open the v2 database.
 
 Bootstrap 5.3.8 CSS is bundled locally with its MIT license; the editor needs no
 CDN or internet connection. The package preview lists the first 200 archive entries
@@ -89,14 +104,14 @@ from ovgme_builder.infrastructure.zip_engine import ZipPackageEngine
 
 engine = ZipPackageEngine()
 service = PackageService(engine.preview, engine.export, engine.import_archive)
-metadata = PackageMetadata("Example Aircraft", TargetProfile.SAVED_GAMES, "1.2.3")
+metadata = PackageMetadata("Example Theme", TargetProfile.GENERIC, "1.2.3")
 plan = service.preview(Path("payload"), metadata)
 print(plan.archive_names)
 archive = service.export(Path("payload"), metadata, Path("output"))
 imported = service.import_archive(archive, metadata.target, Path("imported"))
 ```
 
-No live DCS installation is accessed. See the [manual OvGME client smoke](docs/client-smoke.md)
+No live application installation or configured destination is accessed. See the [manual OvGME client smoke](docs/client-smoke.md)
 for disposable Windows test fixtures and the [compatibility contract](docs/ovgme-format.md)
 for current classic-ZIP limits and security boundaries.
 
@@ -113,10 +128,14 @@ from io import BytesIO
 from pathlib import Path
 from ovgme_builder import create_project_service
 from ovgme_builder.domain.package import PackageMetadata, TargetProfile
+from ovgme_builder.domain.project import DestinationDetails
 
 projects = create_project_service(Path("instance/projects"))
-project = projects.create(PackageMetadata("Example Aircraft", TargetProfile.SAVED_GAMES))
-project = projects.add_file(project.id, project.revision, "Mods/example.txt", BytesIO(b"demo"), 4)
+project = projects.create(
+    PackageMetadata("Example Theme", TargetProfile.GENERIC),
+    destination=DestinationDetails("Example application", r"C:\Apps\Example"),
+)
+project = projects.add_file(project.id, project.revision, "config/theme.ini", BytesIO(b"demo"), 4)
 duplicate = projects.duplicate(project.id, project.revision)
 print(projects.preview(project.id).archive_names)
 ```

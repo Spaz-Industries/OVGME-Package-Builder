@@ -50,6 +50,7 @@ h1 { font-size: clamp(1.5rem, 2vw, 2rem); letter-spacing: -.6px; line-height: 1.
 .project-card, .empty-dashboard, .error-card { background: var(--app-surface); border: 1px solid var(--app-line); border-radius: 12px; box-shadow: var(--app-shadow); }
 .project-card { padding: 19px; min-height: 180px; display: flex; flex-direction: column; gap: 16px; }
 .project-name { display: block; color: var(--app-text); text-decoration: none; font-size: 1.1rem; font-weight: 670; overflow-wrap: anywhere; }
+.destination-label { overflow-wrap: anywhere; min-width: 0; }
 .project-name:hover { color: var(--app-accent); }
 .version-tag { border-radius: 6px; background: var(--app-raised); color: var(--app-muted); padding: 4px 8px; font-size: .75rem; overflow-wrap: anywhere; max-width: 30%; }
 .project-description { color: var(--app-text); font-size: .9rem; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-bottom: 0; overflow-wrap: anywhere; }
