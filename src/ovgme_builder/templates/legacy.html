@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "forms.html" import token, target_select with context %}
+{% block title %}Legacy package library · OVGME Package Builder{% endblock %}
+{% block content %}
+<section class="settings-page">
+  <h1>Legacy package library</h1>
+  <p class="text-body-secondary">Browse existing OvGME ZIPs on this computer and choose packages to import as new projects. Original archives are never modified.</p>
+  <form class="project-card mb-4" method="post" action="{{ url_for('web.legacy_settings') }}">
+    {{ token() }}
+    <div><label for="legacy-directory" class="form-label">Archive directory</label>
+      <input id="legacy-directory" class="form-control" name="directory" value="{{ directory }}" placeholder="C:\Mods\OvGME" maxlength="1024">
+      <div class="form-text">Enter an existing absolute directory. Only ZIP files directly inside it are listed. Clear and save to disconnect the library.</div>
+    </div>
+    <div><button type="submit" class="btn btn-primary">Save directory</button></div>
+  </form>
+  {% if results %}
+    <section class="project-card mb-4" aria-label="Import results">
+      <h2 class="h5 mb-0">Import results</h2>
+      {% for category, message in results %}<div class="alert alert-{{ category }} mb-0" role="status">{{ message }}</div>{% endfor %}
+      <div><a class="btn btn-outline-primary" href="{{ url_for('web.home') }}">View projects</a></div>
+    </section>
+  {% endif %}
+  {% if library_error %}<div class="alert alert-danger" role="alert">{{ library_error }} Choose another directory above.</div>{% endif %}
+  {% if directory and not library_error %}
+    <section class="project-card">
+      <h2 class="h5 mb-0">Available packages <span class="text-body-secondary small">({{ archives|length }})</span></h2>
+      {% if archives %}
+      <form action="{{ url_for('web.legacy_import') }}" method="post">
+        {{ token() }}
+        <input type="hidden" name="library_root" value="{{ directory }}">
+        <div class="table-responsive archive-list mb-3">
+          <table class="table align-middle">
+            <thead><tr><th scope="col">Select ZIP package</th><th scope="col" class="text-end">Size</th></tr></thead>
+            <tbody>{% for archive in archives %}
+              <tr><td><label class="d-flex gap-2 align-items-center"><input type="checkbox" class="form-check-input flex-shrink-0" name="archives" value="{{ archive.name }}"> <span class="destination-label">{{ archive.name }}</span></label></td><td class="text-end text-nowrap">{{ "%.1f"|format(archive.size / 1048576) }} MiB</td></tr>
+            {% endfor %}</tbody>
+          </table>
+        </div>
+        {{ target_select('', 'legacy-profile') }}
+        <p class="form-text mt-3">All selected packages use these destination settings. Imports are independent; any rejected archive is reported separately.</p>
+        <button type="submit" class="btn btn-primary">Import selected packages</button>
+      </form>
+      {% else %}<p class="text-body-secondary mb-0">No supported ZIP files in this folder.</p>{% endif %}
+    </section>
+  {% endif %}
+</section>
+{% endblock %}

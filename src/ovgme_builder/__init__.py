@@ -12,10 +12,19 @@ if TYPE_CHECKING:
 
     from ovgme_builder.application.projects import ProjectService
     from ovgme_builder.domain.limits import ArchiveLimits
+    from ovgme_builder.infrastructure.project_storage import FileProjectStorage
+    from ovgme_builder.infrastructure.sqlite_projects import SQLiteProjectRepository
 
 
 def create_project_service(root: Path, limits: ArchiveLimits | None = None) -> ProjectService:
     """Compose the local project service with a private, dedicated data root."""
+    return _compose(root, limits)[0]
+
+
+def _compose(
+    root: Path,
+    limits: ArchiveLimits | None,
+) -> tuple[ProjectService, SQLiteProjectRepository, FileProjectStorage]:
     from ovgme_builder.application.packages import PackageService
     from ovgme_builder.application.projects import ProjectService
     from ovgme_builder.infrastructure.project_storage import FileProjectStorage
@@ -23,20 +32,23 @@ def create_project_service(root: Path, limits: ArchiveLimits | None = None) -> P
     from ovgme_builder.infrastructure.zip_engine import ZipPackageEngine
 
     engine = ZipPackageEngine(limits)
+    repository = SQLiteProjectRepository(root / "projects.sqlite3")
+    storage = FileProjectStorage(root / "payloads", limits)
     service = ProjectService(
-        SQLiteProjectRepository(root / "projects.sqlite3"),
-        FileProjectStorage(root / "payloads", limits),
-        PackageService(engine.preview, engine.export, engine.import_archive),
+        repository, storage, PackageService(engine.preview, engine.export, engine.import_archive)
     )
     service.recover()
-    return service
+    return service, repository, storage
 
 
 def create_app(config: Mapping[str, object] | None = None) -> Flask:
     """Create an independent application instance."""
     from flask import Flask
 
+    from ovgme_builder.application.deployments import DeploymentService
+    from ovgme_builder.application.legacy_archives import LegacyArchives
     from ovgme_builder.domain.limits import ArchiveLimits
+    from ovgme_builder.infrastructure.deployment_files import DeploymentFiles
     from ovgme_builder.web import bp
 
     app = Flask(__name__)
@@ -59,8 +71,15 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     if config is None or "MAX_FORM_PARTS" not in config:
         # Uploads send one file and one relative-path field per file.
         app.config["MAX_FORM_PARTS"] = 2 * limits.max_entries + 2
-    app.extensions["ovgme_projects"] = create_project_service(
-        Path(app.config["PROJECT_DATA_ROOT"]), limits
+    root = Path(app.config["PROJECT_DATA_ROOT"]).absolute()
+    projects, repository, storage = _compose(root, limits)
+    app.extensions["ovgme_projects"] = projects
+    app.extensions["ovgme_deployments"] = DeploymentService(
+        repository,
+        storage,
+        DeploymentFiles(root, limits),
+        root,
     )
+    app.extensions["ovgme_legacy"] = LegacyArchives(repository, projects, root, limits)
     app.register_blueprint(bp)
     return app

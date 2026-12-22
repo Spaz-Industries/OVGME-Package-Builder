@@ -2,7 +2,7 @@
 
 A modular Python/Flask web application for building OvGME-compatible ZIP archives for any application with a configured OvGME destination directory. One package engine serves generic software and games, with convenient DCS World and Microsoft Flight Simulator presets. This is an independent tool, not affiliated with OvGME or any game developer.
 
-**Status:** Phase 3 — Working local dashboard and three-panel package editor, backed by the persistent project service and validated ZIP engine. Real OvGME client interoperability and hosted deployment verification remain open.
+**Status:** Phase 3 follow-up — Local dashboard, package editor, legacy archive library and journaled local mod deployment. Real OvGME client interoperability and hosted deployment verification remain open.
 
 ## Development setup
 
@@ -31,30 +31,57 @@ network; hosted authentication, per-user isolation, quotas and deployment are Ph
 1. Create a project or import an existing OvGME ZIP. Generic / custom application is the
    default; select DCS Saved Games, DCS installation directory, or Microsoft Flight
    Simulator Community if appropriate. Optionally specify your own destination name
-   and base-directory reference.
+   and base directory.
 2. Navigate the folder tree, then upload individual files, choose a folder, or drag
    files/folders into the workspace. Paths are relative to the root configured in OvGME.
 3. Create, rename or delete entries; destructive operations require confirmation.
    Upload batches are atomic, and collisions never silently overwrite existing files.
 4. Save package properties to refresh the validated archive preview. When validation
-   succeeds, select **Download ZIP**. The browser streams the download; it does not
+   succeeds, select **Download ZIP**. Export only streams the archive; it does not
    install anything into the destination application.
 5. Projects persist in the application's private data root. Duplicate a project to
    make an independent editable copy. Switch between light/dark themes, and resize
    the desktop panels with their handles or keyboard arrow keys.
 
-**Destination profiles:** a profile is an organizational preset, not an installer.
-Optional destination names and base-directory references are stored only in your local
-project and copied with duplicates. They are never resolved, accessed, or embedded in
-the ZIP. Configure the real destination within OvGME itself. A package is always relative
-to that root, regardless of the profile. Keep separate projects for separate roots.
-The MSFS preset is a directory-label convenience, not a simulator integration or a guarantee
-that every mod is compatible with MSFS.
+**Destination profiles:** a profile remains an organizational preset, not a
+simulator-specific integration. The optional absolute base directory is stored in the
+project and never included in the ZIP. It is used only when you explicitly confirm a
+local Deploy action. The OvGME client independently configures the real destination
+for exported ZIPs. Keep separate projects for separate roots.
 
-**Upgrading existing projects:** SQLite schema v1 is automatically migrated to v2
+## Local mod management
+
+- In the project properties, set an existing absolute base directory. On the
+  dashboard, select **Deploy**, review the actual root, close the destination application
+  and other mod managers, then confirm. Only payload entries are installed, not the ZIP
+  wrapper or root metadata. Existing regular files are backed up in the private workspace.
+- The dashboard tracks the deployed revision, version, root and state in SQLite.
+  Editing or duplicating a project does not modify the installed snapshot. Remove the
+  deployed revision before deploying a newer one or deleting the project.
+- **Remove** restores backed-up originals and removes only files installed by this
+  project, plus its empty created directories. Existing directories and foreign files
+  are not recursively deleted. Other projects can share a root when their files do not
+  overlap; nested roots are rejected. Shared empty directories may remain.
+- A modified installed file or damaged backup blocks restoration. Do not use another
+  mod manager or edit the target while deploying or removing. For a failed or interrupted
+  operation, the dashboard retains its recovery journal and backups; use Remove to
+  retry once the conflict is resolved. Backup copies preserve file bytes and ordinary
+  timestamps/mode, not full Windows ACLs, alternate data streams, or every filesystem
+  attribute. Link/reparse-point and hard-linked files are rejected. Operations are
+  serialized within this workspace, not against external processes. The journal is
+  designed for process interruption; it is not a power-loss-safe filesystem transaction.
+- **File → Legacy package library** saves an existing local archive directory in SQLite.
+  Select one or more top-level ZIPs, choose destination settings and import. Each archive
+  is independently validated, original ZIPs remain unchanged, and failed imports are
+  reported individually. **Help → About** displays the installed application version.
+- Direct filesystem deployment and library browsing are local-only features. Do not
+  expose the development server or run it with elevated privileges.
+
+**Upgrading existing projects:** SQLite schema v1 or v2 is automatically migrated to v3
 on startup. Legacy DCS profile IDs, project IDs, revisions and payloads are preserved.
-Back up the entire application data root while the app is stopped before upgrading;
-older builds cannot open the v2 database.
+Back up the entire application data root while the app is stopped before upgrading.
+Older builds cannot open the v3 database. Never delete the private workspace while mods
+are deployed; it contains the original-file backups.
 
 Bootstrap 5.3.8 CSS is bundled locally with its MIT license; the editor needs no
 CDN or internet connection. The package preview lists the first 200 archive entries

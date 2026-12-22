@@ -17,9 +17,9 @@
   <input class="form-control" id="{{ prefix }}-name" name="destination_name" value="{{ destination.name or '' if destination else '' }}" maxlength="{{ destination_name_limit }}" placeholder="Custom application">
 </div>
 <div class="mt-2">
-  <label class="form-label" for="{{ prefix }}-root">Base directory (optional reference)</label>
+  <label class="form-label" for="{{ prefix }}-root">Base directory (optional)</label>
   <input class="form-control" id="{{ prefix }}-root" name="destination_root" value="{{ destination.root or '' if destination else '' }}" maxlength="{{ destination_root_limit }}" placeholder="Configured OvGME root">
-  <div class="form-text">Reference only. Configure the actual directory in OvGME; this path is never accessed or included in the ZIP.</div>
+  <div class="form-text">Used only for explicitly confirmed local deployment. Never included in the ZIP.</div>
 </div>
 {%- endmacro %}
 {% macro metadata_fields(metadata=none, prefix='project', destination=none) -%}
