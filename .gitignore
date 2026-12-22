@@ -230,3 +230,6 @@ __marimo__/
 *.sqlite3-shm
 /playwright-report/
 /test-results/
+
+# Disposable OvGME client smoke fixture workspace
+/ovgme-client-smoke/

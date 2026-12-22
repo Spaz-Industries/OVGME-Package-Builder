@@ -1,0 +1,164 @@
+import stat
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+
+import pytest
+
+from ovgme_builder.application.packages import PackageService
+from ovgme_builder.domain.limits import ArchiveLimits
+from ovgme_builder.domain.package import PackageMetadata, TargetProfile
+from ovgme_builder.domain.paths import PackageError
+from ovgme_builder.infrastructure.zip_engine import ZipPackageEngine
+
+
+def payload(root: Path) -> Path:
+    root.mkdir()
+    (root / "Mods/aircraft/Example/empty").mkdir(parents=True)
+    (root / "Mods/aircraft/Example/entry.lua").write_bytes(b"example\x00bytes")
+    (root / "README.txt").write_bytes(b"payload readme")
+    return root
+
+
+def synthetic_zip(path: Path, entries: list[tuple[str | ZipInfo, bytes]]) -> Path:
+    with ZipFile(path, "w", compression=ZIP_STORED) as archive:
+        for name, data in entries:
+            archive.writestr(name, data)
+    return path
+
+
+@pytest.mark.parametrize("target", list(TargetProfile))
+@pytest.mark.parametrize("compression", [ZIP_STORED, ZIP_DEFLATED])
+def test_roundtrip_and_preview(tmp_path: Path, target: TargetProfile, compression: int) -> None:
+    root = payload(tmp_path / "payload")
+    engine = ZipPackageEngine(compression=compression)
+    service = PackageService(engine.preview, engine.export, engine.import_archive)
+    metadata = PackageMetadata("Example Aircraft", target, "1.2.3", "Description", "Person")
+    plan = service.preview(root, metadata)
+    path = service.export(root, metadata, tmp_path)
+    assert path.name == "Example Aircraft.zip"
+    with ZipFile(path) as z:
+        assert tuple(z.namelist()) == plan.archive_names
+        assert z.read("VERSION.txt") == b"1.2.3"
+        assert z.read("README.txt") == b"Author: Person\n\nDescription"
+        assert z.testzip() is None
+    dest = tmp_path / "imported"
+    imported = service.import_archive(path, target, dest)
+    assert imported.metadata.target == target
+    assert imported.metadata.description == "Author: Person\n\nDescription"
+    assert (dest / "Mods/aircraft/Example/entry.lua").read_bytes() == b"example\x00bytes"
+    assert (dest / "README.txt").read_bytes() == b"payload readme"
+    assert (dest / "Mods/aircraft/Example/empty").is_dir()
+    assert (root / "README.txt").read_bytes() == b"payload readme"
+    second = tmp_path / "second"
+    second.mkdir()
+    rebuilt = service.export(dest, imported.metadata, second)
+    with ZipFile(path) as first, ZipFile(rebuilt) as last:
+        assert first.namelist() == last.namelist()
+        assert all(first.read(name) == last.read(name) for name in first.namelist())
+
+
+@pytest.mark.parametrize("description", ["readme.txt", "DESCRIPTION.TXT", "Demo.txt"])
+def test_legacy_metadata_and_implicit_directories(tmp_path: Path, description: str) -> None:
+    path = synthetic_zip(
+        tmp_path / "Demo.zip",
+        [("Demo/Mods/a.lua", b"hello"), (description, b"legacy"), ("version.txt", b"1.2\r\n")],
+    )
+    plan = ZipPackageEngine().import_archive(path, TargetProfile.SAVED_GAMES, tmp_path / "import")
+    assert plan.metadata.version == "1.2"
+    assert plan.metadata.description == "legacy"
+    assert (tmp_path / "import/Mods/a.lua").read_bytes() == b"hello"
+
+
+def test_accepts_unversioned_import(tmp_path: Path) -> None:
+    path = synthetic_zip(tmp_path / "Demo.zip", [("Demo/a", b"a")])
+    plan = ZipPackageEngine().import_archive(path, TargetProfile.INSTALLATION, tmp_path / "out")
+    assert plan.metadata.version is None
+    assert plan.metadata.description is None
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [("Wrong/a", b"a")],
+        [("demo/a", b"a")],
+        [("Demo/../outside", b"a")],
+        [("Demo/a", b"a"), ("Demo/A", b"b")],
+        [("Demo/Mods/a", b"a"), ("Demo/mods/b", b"b")],
+        [("Demo/a", b"a"), ("Demo/a/b", b"b")],
+        [("Demo/C:/a", b"a")],
+        [("Demo/CON.txt", b"a")],
+        [("/Demo/a", b"a")],
+        [("Demo/a", b"a"), ("unexpected.txt", b"x")],
+        [("Demo/a", b"a"), ("README.txt", b"x"), ("description.txt", b"y")],
+        [("Demo/a", b"a"), ("VERSION.txt", b"v1")],
+        [("Demo/a", b"a"), ("README.txt", b"\xff")],
+        [("Demo/", b"")],
+        [("Demo", b"a")],
+        [("Demo/x/", b"x")],
+    ],
+)
+def test_invalid_import_is_atomic(
+    tmp_path: Path, entries: list[tuple[str | ZipInfo, bytes]]
+) -> None:
+    path = synthetic_zip(tmp_path / "Demo.zip", entries)
+    out = tmp_path / "out"
+    with pytest.raises(PackageError):
+        ZipPackageEngine().import_archive(path, TargetProfile.SAVED_GAMES, out)
+    assert not out.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Demo.zip"]
+
+
+def test_reject_symlink_entry(tmp_path: Path) -> None:
+    link = ZipInfo("Demo/link")
+    link.create_system = 3
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    path = synthetic_zip(tmp_path / "Demo.zip", [(link, b"../outside")])
+    with pytest.raises(PackageError, match="entry type"):
+        ZipPackageEngine().import_archive(path, TargetProfile.SAVED_GAMES, tmp_path / "out")
+
+
+def test_limits_and_corrupt_payload(tmp_path: Path) -> None:
+    path = synthetic_zip(tmp_path / "Demo.zip", [("Demo/a", b"abcdefghijkl")])
+    with pytest.raises(PackageError, match="size"):
+        ZipPackageEngine(ArchiveLimits(max_file_bytes=5)).import_archive(
+            path, TargetProfile.SAVED_GAMES, tmp_path / "out"
+        )
+    raw = path.read_bytes()
+    path.write_bytes(raw.replace(b"abcdefghijkl", b"abcdefghijkm"))
+    with pytest.raises(PackageError, match="CRC"):
+        ZipPackageEngine().import_archive(path, TargetProfile.SAVED_GAMES, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_export_and_import_never_overwrite(tmp_path: Path) -> None:
+    root = payload(tmp_path / "payload")
+    engine = ZipPackageEngine()
+    metadata = PackageMetadata("Demo", TargetProfile.SAVED_GAMES)
+    path = engine.export(root, metadata, tmp_path)
+    data = path.read_bytes()
+    with pytest.raises(PackageError, match="exists"):
+        engine.export(root, metadata, tmp_path)
+    assert path.read_bytes() == data
+    with pytest.raises(PackageError, match="exists"):
+        engine.import_archive(path, TargetProfile.SAVED_GAMES, root)
+
+
+def test_export_output_inside_payload_rejected(tmp_path: Path) -> None:
+    root = payload(tmp_path / "payload")
+    with pytest.raises(PackageError, match="inside"):
+        ZipPackageEngine().export(root, PackageMetadata("Demo", TargetProfile.SAVED_GAMES), root)
+
+
+def test_engine_import_does_not_load_flask() -> None:
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import ovgme_builder.infrastructure.zip_engine; "
+            "assert 'flask' not in sys.modules",
+        ],
+        check=True,
+    )
