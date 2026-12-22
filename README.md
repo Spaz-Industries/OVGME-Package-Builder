@@ -2,7 +2,7 @@
 
 A modular Python/Flask web application for building OvGME-compatible ZIP archives for DCS World. It will support Saved Games and installation-directory mods with the same package engine, using separate destination profiles. This is an independent tool, not affiliated with OvGME or Eagle Dynamics.
 
-**Status:** Phase 0 — development foundation only. The landing page and health endpoint work; file uploads, project editing, import and export are not implemented yet.
+**Status:** Phase 1 — Flask-independent package engine, preview, export and secure import implemented. The browser still shows the foundation landing page; persistence and the advanced editor are planned in Phases 2–3. Real OvGME client interoperability verification remains open.
 
 ## Development setup
 
@@ -35,6 +35,31 @@ python -m pytest -m browser
 
 GitHub Actions runs separate line coverage (80% minimum), branch coverage (80% minimum), maximum per-function CRAP (50), linting, formatting, strict typing and wheel builds on Ubuntu and Windows. A Chromium smoke job runs on Windows. Branch coverage of code with no branches is vacuously 100%; it is not evidence of exercising conditional paths. Coverage JSON/XML are retained as CI artifacts.
 
+## Package engine (Python API)
+
+The engine works without importing Flask. Pass **application-controlled, exclusively owned**
+storage paths (not arbitrary user-supplied host paths). Create the source folder and output
+directory first; the import destination must not exist.
+
+```python
+from pathlib import Path
+from ovgme_builder.application.packages import PackageService
+from ovgme_builder.domain.package import PackageMetadata, TargetProfile
+from ovgme_builder.infrastructure.zip_engine import ZipPackageEngine
+
+engine = ZipPackageEngine()
+service = PackageService(engine.preview, engine.export, engine.import_archive)
+metadata = PackageMetadata("Example Aircraft", TargetProfile.SAVED_GAMES, "1.2.3")
+plan = service.preview(Path("payload"), metadata)
+print(plan.archive_names)
+archive = service.export(Path("payload"), metadata, Path("output"))
+imported = service.import_archive(archive, metadata.target, Path("imported"))
+```
+
+No live DCS installation is accessed. See the [manual OvGME client smoke](docs/client-smoke.md)
+for disposable Windows test fixtures and the [compatibility contract](docs/ovgme-format.md)
+for current classic-ZIP limits and security boundaries.
+
 ## Design and roadmap
 
 - [Requirements and acceptance criteria](docs/requirements.md)
@@ -43,4 +68,4 @@ GitHub Actions runs separate line coverage (80% minimum), branch coverage (80% m
 - [Delivery roadmap and testing strategy](docs/roadmap.md)
 - [Contributing](CONTRIBUTING.md)
 
-Licensed under the repository's existing MIT license. Compatibility is based on the legacy OvGME user manual; actual client interoperability testing is a Phase 1 release gate.
+Licensed under the repository's existing MIT license. Compatibility is based on the legacy OvGME user manual; actual client interoperability testing remains a Phase 1 release gate.

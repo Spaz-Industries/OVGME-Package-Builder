@@ -39,7 +39,7 @@ docs/                 # ADRs, requirements, format and roadmap
 instance/             # gitignored local application state
 ```
 
-Only the app factory and HTTP scaffold exist in Phase 0. Do not create empty abstractions merely to match the proposed layout.
+Phase 1 adds domain path/metadata/limit policies, typed application operation ports, and a ZIP infrastructure adapter. The Flask app factory loads Flask lazily, so importing the package engine has no Flask dependency at runtime. Project persistence and web bindings remain later phases. Do not create empty abstractions merely to match the proposed layout.
 
 ## ADR-002 — Destination profiles and storage
 
@@ -54,3 +54,24 @@ Threats: path traversal (including drive/UNC and mixed separators), symlinks/har
 ## ADR-004 — Engineering gates
 
 Tests first (red-green-refactor). Use pytest including integration tests; coverage.py records executable lines and branches. Independent thresholds of 80% each (not a combined coverage metric). Per-function CRAP = CC² × (1 − line-coverage fraction)³ + CC, where CC is Radon cyclomatic complexity. `scripts/check_quality.py` fails on an over-50 score and missing per-function coverage; it uses coverage.py function regions and start lines to associate each definition with its line coverage. Duplicate function definitions with ambiguous/missing regions fail closed; refine the region mapping if unusual constructs are needed. Module-level control flow remains covered by line/branch gates. Exclusions require explicit review, not a shortcut to passing coverage. Gate tooling itself has focused tests; app coverage measures production package code only. Every PR must pass Ruff, strict mypy, coverage, CRAP, wheel build and browser smoke. No real release or deployment in Phase 0.
+
+## ADR-005 — Phase 1 archive boundaries
+
+Use a single typed manifest for preview and archive writing; the importer validates the exact
+archive stem and its corresponding container before deriving the payload manifest. ZIP metadata
+is ASCII, author is rendered as human-readable README text, and missing versions are supported.
+No native author or target-profile field is assumed.
+
+Default to stored compression (deflate is explicitly available). For classic ZIP interoperability,
+enforce configurable positive limits, bound central-directory size and record count before parsing,
+enforce actual staged archive write sizes, stream payloads in 1 MiB chunks, verify CRC during
+readback/extraction, and reject ZIP64 pending actual client testing. Use temporary siblings and
+atomic publication; export uses a same-filesystem hard link to publish without clobbering.
+
+**Caller contract:** all input and destination paths are application-controlled, exclusive storage.
+Do not pass arbitrary HTTP filenames as host paths. No concurrent mutation during engine calls;
+Phase 2 must enforce per-project ownership, locking, safe ancestor resolution and storage lifecycle.
+Incoming archives are untrusted even inside controlled storage. A same-volume filesystem with
+hard-link support (e.g. NTFS or ext4) is needed for export; unsupported volumes fail safely.
+The import destination must not exist; promotion is a same-parent rename after validation and
+extraction. Do not expose these storage APIs directly to hosted users.
