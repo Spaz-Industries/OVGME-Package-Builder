@@ -73,6 +73,17 @@ for exported ZIPs. Keep separate projects for separate roots.
   dashboard, select **Deploy**, review the actual root, close the destination application
   and other mod managers, then confirm. Only payload entries are installed, not the ZIP
   wrapper or root metadata. Existing regular files are backed up in the private workspace.
+- The read-only **Deploy** review classifies added, replaced and byte-identical files,
+  and new/existing folders. Search or filter the paged list. Files owned by another
+  deployment block confirmation; unsafe paths fail the review. Large packages take time
+  to hash. Refresh to recheck. Confirmation binds the reviewed file hashes, destination
+  identity and project revision; if they differ during staging, deployment stops before
+  changing destination files.
+- On deployed cards, **Compare** shows added, changed, unchanged and removed project
+  files relative to the recorded installed revision. Live files are marked matching,
+  modified, missing or unverifiable separately. The comparison uses the recorded root
+  even if project destination settings changed. No files are changed; removing or
+  updating a deployment still requires the normal Remove/Deploy workflow.
 - After confirmation, **Deploy** is disabled and a progress dialog displays the current
   phase, file, and copied bytes during staging/backups and installation. Verification
   and finalization use indeterminate progress. **Cancel** requests cancellation at a

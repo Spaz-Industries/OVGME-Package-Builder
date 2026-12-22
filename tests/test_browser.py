@@ -286,6 +286,14 @@ def test_legacy_library_menu_and_local_deployment(
             card.get_by_role("button", name="Deploy").click()
             dialog = page.get_by_role("dialog", name="Deploy mod")
             expect(dialog.get_by_text(str(destination))).to_be_visible()
+            expect(dialog.get_by_text("Review complete")).to_be_visible()
+            expect(dialog.get_by_role("row").filter(has_text="config.txt")).to_contain_text(
+                "Replace"
+            )
+            expect(dialog.get_by_role("row").filter(has_text="new.txt")).to_contain_text("Add")
+            dialog.get_by_label("Search paths").fill("new.txt")
+            expect(dialog.get_by_role("row").filter(has_text="config.txt")).to_have_count(0)
+            dialog.get_by_label("Search paths").fill("")
             dialog.get_by_role("button", name="Deploy").click()
             progress_dialog = page.get_by_role("dialog", name="Deployment progress")
             expect(progress_dialog).to_be_visible()
@@ -317,6 +325,13 @@ def test_legacy_library_menu_and_local_deployment(
             expect(card.get_by_text("Deployed", exact=True)).to_be_visible()
             assert original.read_bytes() == b"mod"
             assert (destination / "new.txt").read_bytes() == b"new"
+            card.get_by_role("button", name="Compare").click()
+            comparison = page.get_by_role("dialog", name="Compare installed package")
+            expect(comparison.get_by_text("Review complete")).to_be_visible()
+            expect(comparison.get_by_role("row").filter(has_text="config.txt")).to_contain_text(
+                "Matches journal"
+            )
+            comparison.get_by_role("button", name="Close", exact=True).last.click()
             card.get_by_role("button", name="Remove").click()
             remove_dialog = page.get_by_role("dialog", name="Remove mod")
             remove_dialog.get_by_role("button", name="Remove").click()

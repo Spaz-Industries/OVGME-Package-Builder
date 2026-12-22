@@ -1,0 +1,37 @@
+{% macro comparison_panel(project, installed=false) %}
+<section class="comparison-panel" data-comparison-url="{{ url_for('web.comparison', project_id=project.id) }}" data-comparison-revision="{{ project.revision }}" data-comparison-mode="{{ 'installed' if installed else 'destination' }}">
+  <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+    <span data-comparison-status role="status" class="small text-body-secondary">Preparing review…</span>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-comparison-refresh>Refresh review</button>
+  </div>
+  <div data-comparison-blockers class="alert alert-danger comparison-blockers" role="alert" hidden></div>
+  <div data-comparison-content hidden>
+    <p data-comparison-version class="small text-body-secondary mb-2"></p>
+    <p data-comparison-warning class="alert alert-warning py-2 small" hidden></p>
+    <div class="comparison-summary" data-comparison-summary></div>
+    <div class="comparison-filters">
+      <label class="small">Filter
+        <select class="form-select form-select-sm" data-comparison-filter>
+          <option value="all">All paths</option>
+        </select>
+      </label>
+      <label class="small">Search paths
+        <input type="search" class="form-control form-control-sm" data-comparison-search placeholder="File or folder name">
+      </label>
+    </div>
+    <div class="comparison-table">
+      <table class="table table-sm mb-0">
+        <thead><tr><th scope="col">Relative path</th><th scope="col">Change</th>{% if installed %}<th scope="col">Live installed file</th>{% endif %}</tr></thead>
+        <tbody data-comparison-rows></tbody>
+      </table>
+    </div>
+    <div class="d-flex align-items-center justify-content-between gap-2 mt-2">
+      <span class="text-body-secondary small" data-comparison-count aria-live="polite"></span>
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-comparison-prev>Previous</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-comparison-next>Next</button>
+      </div>
+    </div>
+  </div>
+</section>
+{% endmacro %}
