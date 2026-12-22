@@ -450,3 +450,36 @@ def test_conflict_with_missing_owned_file(workspace: Workspace) -> None:
     second = projects.create_folder(second.id, second.revision, "Mods/new.txt")
     with pytest.raises(PackageError, match="conflicts"):
         deploy.deploy(second.id, second.revision)
+
+
+def test_legacy_import_highly_compressed_archive(workspace: Workspace) -> None:
+    from zipfile import ZIP_DEFLATED
+
+    private, root, projects, _, library = workspace
+    archive_path = root / "Synthetic.zip"
+    content = b"\0" * 2_097_152
+    with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("Synthetic/Textures/highly-compressible.bin", content)
+    original = archive_path.read_bytes()
+    library.configure(str(root))
+    client = create_app({"PROJECT_DATA_ROOT": private, "TESTING": True}).test_client()
+    token = csrf(client)
+    response = client.post(
+        "/legacy/import",
+        data={
+            "csrf_token": token,
+            "archives": archive_path.name,
+            "library_root": str(root.resolve()),
+            "target": "generic",
+        },
+    )
+    assert response.status_code == 200
+    assert b"Imported Synthetic." in response.data
+    project = projects.list()[0]
+    assert project.metadata.name == "Synthetic"
+    assert archive_path.read_bytes() == original
+    output = root / "export"
+    output.mkdir()
+    exported = projects.export(project.id, project.revision, output)
+    with ZipFile(exported) as archive:
+        assert archive.read("Synthetic/Textures/highly-compressible.bin") == content

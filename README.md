@@ -96,7 +96,10 @@ uses the browser's ordinary download flow, not a percentage-complete server job.
 
 **Large mods:** by default an expanded project can contain up to 3,900,000,000 bytes
 (about 3.63 GiB) including metadata, and a generated or imported ZIP can be up to
-4,000,000,000 bytes (about 3.73 GiB). ZIP64 is not supported by the legacy OvGME
+4,000,000,000 bytes (about 3.73 GiB). The per-entry compression-ratio ceiling is
+1,100:1 to support highly compressible valid DEFLATE files; compressed, per-file and
+total expanded-size limits still apply. Import errors identify the affected entry and
+its actual ratio when rejected. ZIP64 is not supported by the legacy OvGME
 client implementation. The editor checks selected file sizes before upload; the
 server independently validates every request and resulting package. Large uploads,
 snapshot edits, imports and exports require temporary disk space in addition to the

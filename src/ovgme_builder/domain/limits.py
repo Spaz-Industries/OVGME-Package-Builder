@@ -8,6 +8,9 @@ from ovgme_builder.domain.paths import PackageError
 # Stay below the unsigned 32-bit ZIP sentinel and leave archive overhead headroom.
 CLASSIC_ZIP_MAX = 4_000_000_000
 DEFAULT_PAYLOAD_MAX = 3_900_000_000
+# Highly repetitive valid DEFLATE payloads can exceed 1,000:1.
+# Per-file and total expanded-byte limits remain independent.
+DEFAULT_COMPRESSION_RATIO = 1_100
 
 
 @dataclass(frozen=True)
@@ -16,7 +19,7 @@ class ArchiveLimits:
     max_total_bytes: int = DEFAULT_PAYLOAD_MAX
     max_file_bytes: int = DEFAULT_PAYLOAD_MAX
     max_entries: int = 50_000
-    max_ratio: int = 250
+    max_ratio: int = DEFAULT_COMPRESSION_RATIO
     max_metadata_bytes: int = 1_048_576
     max_central_bytes: int = 16_777_216
 
@@ -61,7 +64,11 @@ class ArchiveLimits:
             )
             raise PackageError(f"Entry size exceeds limit ({size:,} > {maximum:,} bytes)")
         if size > max(1, compressed) * self.max_ratio:
-            raise PackageError("Entry compression ratio exceeds limit")
+            raise PackageError(
+                "Entry compression ratio exceeds limit "
+                f"({size / max(1, compressed):,.1f}:1 > {self.max_ratio:,}:1; "
+                f"expanded {size:,} bytes, compressed {compressed:,} bytes)"
+            )
 
     def check_total(self, size: int) -> None:
         if size > self.max_total_bytes:

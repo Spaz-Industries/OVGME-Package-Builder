@@ -77,8 +77,9 @@ Match the uploaded file stem to a top-level installable container, recognizing i
 - The default engine uses stored compression; deflate is opt-in and subject to the same ratio
   limit as imports. Default ceilings: 4,000,000,000 archive bytes (about 3.73 GiB);
   3,900,000,000 total expanded bytes and per-file bytes (about 3.63 GiB), leaving space
-  for ZIP framing and metadata; 50,000 entries (including inferred folders); 250:1 per-entry
-  expansion; 1 MiB metadata; 16 MiB central directory. Configurable positive limits are
+  for ZIP framing and metadata; 50,000 entries (including inferred folders); 1,100:1 per-entry
+  expansion (allows highly repetitive valid DEFLATE payloads while enforcing the same
+  independent expanded-byte bounds); 1 MiB metadata; 16 MiB central directory. Configurable positive limits are
   bounded by the application classic ZIP ceiling. The streaming writer explicitly selects
   ZIP32 methods from [stream-zip](https://stream-zip.docs.trade.gov.uk/api/methods/) so
   offsets above Python zipfile's conservative 2 GiB threshold do not trigger ZIP64.

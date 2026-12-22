@@ -112,6 +112,13 @@ def _entry_type(info: ZipInfo) -> bool:
     return directory
 
 
+def _check_entry_limits(info: ZipInfo, limits: ArchiveLimits, *, metadata: bool = False) -> None:
+    try:
+        limits.check_entry(info.file_size, info.compress_size, metadata=metadata)
+    except PackageError as error:
+        raise PackageError(f"{info.filename!r}: {error}") from error
+
+
 def _check_info(info: ZipInfo, limits: ArchiveLimits) -> bool:
     if info.orig_filename != info.filename:
         raise PackageError(f"Invalid or normalized ZIP entry path: {info.orig_filename!r}")
@@ -121,12 +128,12 @@ def _check_info(info: ZipInfo, limits: ArchiveLimits) -> bool:
         raise PackageError(f"Unsupported ZIP compression: {info.filename!r}")
     if info.extract_version >= 45:
         raise PackageError(f"ZIP64 or newer ZIP feature is not supported: {info.filename!r}")
-    limits.check_entry(info.file_size, info.compress_size)
+    _check_entry_limits(info, limits)
     return _entry_type(info)
 
 
 def _read_metadata(archive: ZipFile, info: ZipInfo, limits: ArchiveLimits) -> str:
-    limits.check_entry(info.file_size, info.compress_size, metadata=True)
+    _check_entry_limits(info, limits, metadata=True)
     output = io.BytesIO()
     with archive.open(info) as source:
         copy_exact(source, output, info.file_size)
