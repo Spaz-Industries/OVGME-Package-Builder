@@ -44,9 +44,9 @@
           <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.editor', project_id=project.id) }}">Open project</a>
             {% if deployment %}
-              <button class="btn btn-sm btn-outline-danger" data-open-dialog="deployment-{{ project.id }}" type="button">Remove</button>
+              <button class="btn btn-sm btn-outline-danger" data-mod-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Remove</button>
             {% elif project.destination.root %}
-              <button class="btn btn-sm btn-success" data-deploy-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Deploy</button>
+              <button class="btn btn-sm btn-success" data-mod-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Deploy</button>
             {% else %}
               <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.editor', project_id=project.id) }}">Configure destination</a>
               <button class="btn btn-sm btn-success" disabled type="button">Deploy</button>
@@ -56,7 +56,7 @@
       </article>
       {% if deployment or project.destination.root %}
       <dialog class="app-dialog" id="deployment-{{ project.id }}" aria-labelledby="deploy-title-{{ project.id }}">
-        <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}" {% if not deployment %}data-deploy-form="{{ project.id }}"{% endif %}>
+        <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}" data-mod-form="{{ project.id }}" data-operation="{{ 'remove' if deployment else 'deploy' }}">
           {{ dialog_heading('Remove mod' if deployment else 'Deploy mod', 'deploy-title-' ~ project.id) }}
           <div class="dialog-body">
             {{ revision(project) }}

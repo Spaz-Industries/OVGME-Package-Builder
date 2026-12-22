@@ -19,7 +19,7 @@ from ovgme_builder.domain.deployment_progress import (
 from ovgme_builder.domain.package import PackagePlan
 from ovgme_builder.domain.paths import PackageError, windows_key
 from ovgme_builder.domain.project import RevisionConflict
-from ovgme_builder.infrastructure.deployment_files import DeploymentFiles
+from ovgme_builder.infrastructure.deployment_files import DeploymentFiles, RemovalChanges
 from ovgme_builder.infrastructure.local_paths import directory, key, overlaps, separate
 
 _log = getLogger(__name__)
@@ -157,29 +157,65 @@ class DeploymentService:
                 raise DeploymentCancelled(failure or "Deployment cancelled.")
         return failure
 
-    def remove(self, project_id: UUID, identity: UUID) -> None:
+    def remove(
+        self, project_id: UUID, identity: UUID, progress: DeploymentProgress = NO_PROGRESS
+    ) -> None:
+        progress.checkpoint()
         with self._repository.transaction() as records:
             item = _exact(records, project_id, identity)
-            self._files.verify_restore(item)
+            self._files.verify_restore(item, progress)
+            progress.checkpoint()
+            previous_state = item.state
             records.deployment_state(item, DeploymentState.REMOVING)
-        failure = self._restore(project_id, identity)
-        if failure is not None:
-            raise PackageError(failure)
+        self._restore(project_id, identity, previous_state, progress)
 
-    def _restore(self, project_id: UUID, identity: UUID) -> str | None:
+    def _restore(
+        self,
+        project_id: UUID,
+        identity: UUID,
+        previous_state: DeploymentState,
+        progress: DeploymentProgress,
+    ) -> None:
         failure = None
+        cancelled = False
+        changes = RemovalChanges()
         with self._repository.transaction() as records:
             item = _exact(records, project_id, identity)
             try:
-                self._files.restore(item)
+                progress.checkpoint()
+                self._files.restore(item, progress, changes)
+                progress.commit()
+            except DeploymentCancelled:
+                progress.rollback()
+                try:
+                    self._files.undo_removal(item, changes)
+                except (PackageError, OSError):
+                    records.deployment_state(item, DeploymentState.RECOVERY)
+                    failure = (
+                        "Removal cancelled. Recovery required; backups retained. "
+                        "Use Remove to retry."
+                    )
+                else:
+                    state = (
+                        DeploymentState.DEPLOYED
+                        if previous_state == DeploymentState.DEPLOYED
+                        else DeploymentState.RECOVERY
+                    )
+                    records.deployment_state(item, state)
+                    failure = "Removal cancelled. Previous file state restored."
+                    if state == DeploymentState.RECOVERY:
+                        failure += " Recovery still required; use Remove to retry."
+                    cancelled = True
             except (PackageError, OSError) as error:
                 records.deployment_state(item, DeploymentState.RECOVERY)
                 failure = f"Removal interrupted: {error}. Backups retained; retry Remove."
             else:
                 records.delete_deployment(item)
-        if failure is None:
-            self._cleanup(item)
-        return failure
+        if cancelled:
+            raise DeploymentCancelled(failure or "Removal cancelled.")
+        if failure is not None:
+            raise PackageError(failure)
+        self._cleanup(item)
 
     def _cleanup(self, item: Deployment) -> None:
         try:

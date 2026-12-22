@@ -1,6 +1,8 @@
 """Bounded, in-process deployment jobs for the interactive local workspace."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from logging import getLogger
 from threading import Lock, Thread
 from uuid import UUID, uuid4
@@ -14,14 +16,41 @@ _log = getLogger(__name__)
 MAX_JOBS = 32
 
 
+class JobOperation(StrEnum):
+    DEPLOY = "deploy"
+    REMOVE = "remove"
+
+    @property
+    def label(self) -> str:
+        return "Deployment" if self is JobOperation.DEPLOY else "Removal"
+
+    @property
+    def rollback_phase(self) -> str:
+        return (
+            "Restoring original files"
+            if self is JobOperation.DEPLOY
+            else "Restoring previous mod state"
+        )
+
+    @property
+    def success_message(self) -> str:
+        return (
+            "Mod deployed. Original files are backed up."
+            if self is JobOperation.DEPLOY
+            else "Mod removed and original files restored."
+        )
+
+
 @dataclass(frozen=True)
 class JobSnapshot:
     id: UUID
     project_id: UUID
+    operation: JobOperation = JobOperation.DEPLOY
     state: str = "running"
     phase: str = "Preparing deployment"
     completed: int = 0
     total: int | None = None
+    unit: str = "bytes"
     current_file: str = ""
     can_cancel: bool = True
     cancel_requested: bool = False
@@ -31,18 +60,20 @@ class JobSnapshot:
 class JobControl(DeploymentProgress):
     """Synchronize observer updates and cancellation against the commit boundary."""
 
-    def __init__(self, project_id: UUID) -> None:
+    def __init__(self, project_id: UUID, operation: JobOperation = JobOperation.DEPLOY) -> None:
         self._lock = Lock()
-        self._state = JobSnapshot(uuid4(), project_id)
+        self._state = JobSnapshot(
+            uuid4(), project_id, operation=operation, phase=f"Preparing {operation.label.lower()}"
+        )
 
     def snapshot(self) -> JobSnapshot:
         with self._lock:
             return self._state
 
-    def phase(self, name: str, total: int | None = None) -> None:
+    def phase(self, name: str, total: int | None = None, *, unit: str = "bytes") -> None:
         with self._lock:
             self._state = replace(
-                self._state, phase=name, completed=0, total=total, current_file=""
+                self._state, phase=name, completed=0, total=total, unit=unit, current_file=""
             )
 
     def file(self, relative: str) -> None:
@@ -61,7 +92,7 @@ class JobControl(DeploymentProgress):
 
     def _check(self) -> None:
         if self._state.cancel_requested:
-            raise DeploymentCancelled("Deployment cancelled.")
+            raise DeploymentCancelled(f"{self._state.operation.label} cancelled.")
 
     def checkpoint(self) -> None:
         with self._lock:
@@ -73,7 +104,7 @@ class JobControl(DeploymentProgress):
             self._state = replace(
                 self._state,
                 can_cancel=False,
-                phase="Finalizing deployment",
+                phase=f"Finalizing {self._state.operation.label.lower()}",
                 completed=0,
                 total=None,
                 current_file="",
@@ -84,7 +115,7 @@ class JobControl(DeploymentProgress):
             self._state = replace(
                 self._state,
                 can_cancel=False,
-                phase="Restoring original files",
+                phase=self._state.operation.rollback_phase,
                 completed=0,
                 total=None,
                 current_file="",
@@ -132,29 +163,53 @@ class DeploymentJobs:
         return self._get(identity).cancel()
 
     def start(self, project_id: UUID, revision: int) -> JobSnapshot:
+        return self._start(
+            project_id,
+            JobOperation.DEPLOY,
+            lambda progress: self._service.deploy(project_id, revision, progress),
+        )
+
+    def start_removal(self, project_id: UUID, identity: UUID) -> JobSnapshot:
+        return self._start(
+            project_id,
+            JobOperation.REMOVE,
+            lambda progress: self._service.remove(project_id, identity, progress),
+        )
+
+    def _start(
+        self,
+        project_id: UUID,
+        operation: JobOperation,
+        work: Callable[[DeploymentProgress], None],
+    ) -> JobSnapshot:
         with self._lock:
             if self._active() is not None:
-                raise RevisionConflict("A deployment is already running. Return to Projects.")
+                raise RevisionConflict("A mod operation is already running. Return to Projects.")
             if len(self._jobs) >= MAX_JOBS:
                 del self._jobs[next(iter(self._jobs))]
-            job = JobControl(project_id)
+            job = JobControl(project_id, operation)
             identity = job.snapshot().id
             self._jobs[identity] = job
             try:
-                Thread(target=self._run, args=(job, project_id, revision), daemon=True).start()
+                Thread(target=self._run, args=(job, operation, work), daemon=True).start()
             except RuntimeError:
-                job.finish("failed", "Could not start deployment. Reload projects and try again.")
+                job.finish("failed", f"Could not start {operation.label.lower()}. Reload projects.")
             return job.snapshot()
 
-    def _run(self, job: JobControl, project_id: UUID, revision: int) -> None:
+    @staticmethod
+    def _run(
+        job: JobControl, operation: JobOperation, work: Callable[[DeploymentProgress], None]
+    ) -> None:
         try:
-            self._service.deploy(project_id, revision, progress=job)
+            work(job)
         except DeploymentCancelled as error:
             job.finish("cancelled", str(error))
         except (PackageError, OSError) as error:
             job.finish("failed", str(error))
         except Exception as error:
-            _log.error("Unexpected deployment failure (%s)", type(error).__name__)
-            job.finish("failed", "Deployment interrupted. Reload projects and check for recovery.")
+            _log.error("Unexpected %s failure (%s)", operation.label.lower(), type(error).__name__)
+            job.finish(
+                "failed", f"{operation.label} interrupted. Reload projects and check for recovery."
+            )
         else:
-            job.finish("succeeded", "Mod deployed. Original files are backed up.")
+            job.finish("succeeded", operation.success_message)

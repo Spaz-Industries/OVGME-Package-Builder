@@ -26,7 +26,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from ovgme_builder.application.deployment_jobs import DeploymentJobs
+from ovgme_builder.application.deployment_jobs import DeploymentJobs, JobSnapshot
 from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.projects import ProjectService
@@ -286,15 +286,19 @@ def deploy(project_id: UUID) -> ResponseReturnValue:
     revision = _revision()
     if request.accept_mimetypes.best == "application/json":
         job = _jobs().start(project_id, revision)
-        return jsonify(
-            status_url=url_for("web.deployment_status", job_id=job.id),
-            cancel_url=url_for("web.deployment_cancel", job_id=job.id),
-        ), 202
+        return _job_response(job)
     if _jobs().active() is not None:
-        raise RevisionConflict("A deployment is already running. Return to Projects.")
+        raise RevisionConflict("A mod operation is already running. Return to Projects.")
     _deployments().deploy(project_id, revision)
     flash("Mod deployed. Original files are backed up.", "success")
     return cast(Response, redirect(url_for("web.home"), code=303))
+
+
+def _job_response(job: JobSnapshot) -> ResponseReturnValue:
+    return jsonify(
+        status_url=url_for("web.deployment_status", job_id=job.id),
+        cancel_url=url_for("web.deployment_cancel", job_id=job.id),
+    ), 202
 
 
 @bp.get("/deployment-jobs/<uuid:job_id>")
@@ -308,12 +312,16 @@ def deployment_cancel(job_id: UUID) -> Response:
 
 
 @bp.post("/projects/<uuid:project_id>/undeploy")
-def undeploy(project_id: UUID) -> Response:
+def undeploy(project_id: UUID) -> ResponseReturnValue:
     _confirm("Confirm removal before continuing.")
     try:
         identity = UUID(request.form.get("deployment_id", ""))
     except ValueError as error:
         raise PackageError("Reload the dashboard before removing a deployment.") from error
+    if request.accept_mimetypes.best == "application/json":
+        return _job_response(_jobs().start_removal(project_id, identity))
+    if _jobs().active() is not None:
+        raise RevisionConflict("A mod operation is already running. Return to Projects.")
     _deployments().remove(project_id, identity)
     flash("Mod removed and original files restored.", "success")
     return cast(Response, redirect(url_for("web.home"), code=303))

@@ -3,6 +3,7 @@
 import hashlib
 import os
 import shutil
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import mkstemp
@@ -121,6 +122,14 @@ def _replace(
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+@dataclass
+class RemovalChanges:
+    """Changes made by this removal attempt, not earlier interrupted attempts."""
+
+    files: list[int] = field(default_factory=list)
+    directories: list[str] = field(default_factory=list)
 
 
 class DeploymentFiles:
@@ -282,42 +291,119 @@ class DeploymentFiles:
             if _hash(stage / "original" / str(number), progress) != file.original_hash:
                 raise PackageError(f"Original backup is damaged: {file.path}")
 
-    def verify_restore(self, item: Deployment) -> None:
+    def verify_restore(
+        self, item: Deployment, progress: DeploymentProgress = NO_PROGRESS
+    ) -> dict[int, int | None]:
+        """Preflight every entry; return originals to copy (size) or files to delete (None)."""
         root = _root(item)
         stage = self._stage(item.id)
+        progress.phase("Verifying installed files and backups")
+        pending: dict[int, int | None] = {}
         for number, file in enumerate(item.files):
-            current = _current(root, file.path)
+            progress.checkpoint()
+            progress.file(file.path)
+            current = _current(root, file.path, progress)
             if current not in (file.installed_hash, file.original_hash):
                 raise PackageError(
                     f"File changed outside the builder; no files removed: {file.path}"
                 )
-            self._check_backup(stage, number, file)
+            self._check_backup(stage, number, file, progress)
+            if current != file.original_hash:
+                pending[number] = (
+                    None
+                    if file.original_hash is None
+                    else safe_stat(stage / "original" / str(number))[1]
+                )
         for relative in item.created_dirs:
+            progress.checkpoint()
             info = _existing(root, relative)
             if info is not None and not info[0]:
                 raise PackageError(f"Deployment folder has been replaced by a file: {relative}")
+        return pending
 
-    def restore(self, item: Deployment) -> None:
-        self.verify_restore(item)
+    def restore(
+        self,
+        item: Deployment,
+        progress: DeploymentProgress = NO_PROGRESS,
+        changes: RemovalChanges | None = None,
+    ) -> None:
+        pending = self.verify_restore(item, progress)
         root = _root(item)
         stage = self._stage(item.id)
-        for number, file in enumerate(item.files):
-            current = _current(root, file.path)
-            if current == file.original_hash:
-                continue
-            if current != file.installed_hash:
+        changes = changes if changes is not None else RemovalChanges()
+        originals = {number: size for number, size in pending.items() if size is not None}
+        progress.phase("Restoring original files", sum(originals.values()))
+        for number, size in originals.items():
+            progress.checkpoint()
+            file = item.files[number]
+            progress.file(file.path)
+            _replace(
+                stage / "original" / str(number),
+                root,
+                file.path,
+                file.installed_hash,
+                progress,
+                size,
+            )
+            changes.files.append(number)
+        deletions = [number for number, size in pending.items() if size is None]
+        progress.phase(
+            "Removing installed files and checking folders",
+            len(deletions) + len(item.created_dirs),
+            unit="items",
+        )
+        for number in deletions:
+            progress.checkpoint()
+            file = item.files[number]
+            progress.file(file.path)
+            if _current(root, file.path, progress) != file.installed_hash:
                 raise PackageError(f"Destination changed during removal: {file.path}")
-            if file.original_hash is None:
-                root.joinpath(*path_parts(file.path)).unlink()
-            else:
-                _replace(stage / "original" / str(number), root, file.path, current)
+            progress.checkpoint()
+            root.joinpath(*path_parts(file.path)).unlink()
+            changes.files.append(number)
+            progress.advance(1)
+        self._remove_created_dirs(item, root, progress, changes)
+
+    @staticmethod
+    def _remove_created_dirs(
+        item: Deployment, root: Path, progress: DeploymentProgress, changes: RemovalChanges
+    ) -> None:
         # Only empty directories created by this deployment; never recursively delete.
         for relative in reversed(item.created_dirs):
+            progress.checkpoint()
+            progress.file(relative)
             info = _existing(root, relative)
             if info is not None:
+                if not info[0]:
+                    raise PackageError(f"Deployment folder has been replaced by a file: {relative}")
                 folder = root.joinpath(*path_parts(relative))
                 if not any(folder.iterdir()):
+                    progress.checkpoint()
                     folder.rmdir()
+                    changes.directories.append(relative)
+            progress.advance(1)
+
+    def undo_removal(self, item: Deployment, changes: RemovalChanges) -> None:
+        """Undo exactly this attempt, not pre-existing partially restored files."""
+        root = _root(item)
+        stage = self._stage(item.id)
+        # Check every changed destination and staged installed file before touching anything.
+        for number in changes.files:
+            file = item.files[number]
+            if _current(root, file.path) != file.original_hash:
+                raise PackageError(f"Destination changed during cancellation: {file.path}")
+            if _hash(stage / "new" / str(number)) != file.installed_hash:
+                raise PackageError(f"Staged deployment content is damaged: {file.path}")
+        for relative in changes.directories:
+            if _existing(root, relative) is not None:
+                raise PackageError(f"Destination folder changed during cancellation: {relative}")
+        for relative in reversed(changes.directories):
+            path = root.joinpath(*path_parts(relative))
+            directory_chain(path.parent)
+            path.mkdir()
+        for number in changes.files:
+            file = item.files[number]
+            _replace(stage / "new" / str(number), root, file.path, file.original_hash)
 
     def discard(self, identity: UUID) -> None:
         stage = self._stage(identity)
