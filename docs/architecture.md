@@ -43,13 +43,13 @@ Phase 1 adds domain path/metadata/limit policies, typed application operation po
 
 ## ADR-002 — Destination profiles and storage
 
-Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is `saved_games` or `installation`; it is not ZIP metadata. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema version 1 is initialized via a transactional migration. The archive stem is derived from the single validated metadata name, not stored twice.
+Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line display text, never a trusted input/output directory. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v2 is initialized transactionally; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
 
 ## ADR-003 — Deployment and security boundary
 
 Local mode defaults to loopback; production Windows uses Waitress; Linux hosted mode uses Gunicorn behind HTTPS/reverse proxy, container-compatible persistent volumes. Use explicit deployment configuration; never enable debug in deployment. Hosted mode is blocked until R9 controls are implemented and tested. No unauthenticated network mode for uploads. Use secure defaults even locally (CSRF, safe names, bounded sizes). Do not serve uploaded files as executable content or trust client MIME types. Avoid logging archive contents, secrets, or personal paths.
 
-Threats: path traversal (including drive/UNC and mixed separators), symlinks/hardlinks/reparse points, alternate data streams, reserved device names, case-insensitive collisions, file/directory conflicts, malformed/oversized archives, decompression bombs, CSRF, XSS in metadata, unauthorized project access, cross-user overwrite, disk exhaustion, race conditions. Use strict path policy before any filesystem write; resolve against controlled storage, prevent link traversal, reject malformed entries and stream with cumulative limits. Entire import fails atomically on invalid contents. Test malicious synthetic fixtures. Users must choose whether to overwrite their own files; never overwrite server or DCS installation files.
+Threats: path traversal (including drive/UNC and mixed separators), symlinks/hardlinks/reparse points, alternate data streams, reserved device names, case-insensitive collisions, file/directory conflicts, malformed/oversized archives, decompression bombs, CSRF, XSS in metadata, unauthorized project access, cross-user overwrite, disk exhaustion, race conditions. Use strict path policy before any filesystem write; resolve against controlled storage, prevent link traversal, reject malformed entries and stream with cumulative limits. Entire import fails atomically on invalid contents. Test malicious synthetic fixtures. Users must choose whether to overwrite their own files; never overwrite server or destination application files.
 
 ## ADR-004 — Engineering gates
 
@@ -84,9 +84,9 @@ extraction. Do not expose these storage APIs directly to hosted users.
 ## ADR-006 — Phase 2 project transactions
 
 **Accepted:** Local SQLite is the source of truth for project identity, metadata,
-timestamps, optimistic revision and a generated payload snapshot ID. The schema starts
-at `PRAGMA user_version = 1`; creation is transactional, and unknown schema versions
-fail closed. Do not use absolute filesystem or client paths as primary keys.
+timestamps, optimistic revision and a generated payload snapshot ID. The schema is
+at `PRAGMA user_version = 2`; creation and v1 migration are transactional, and unknown
+schema versions fail closed. Do not use absolute filesystem or client paths as primary keys.
 
 ```text
 <PROJECT_DATA_ROOT>/

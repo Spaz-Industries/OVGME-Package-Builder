@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from ovgme_builder.application.packages import PackageService
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError
-from ovgme_builder.domain.project import Project, RevisionConflict
+from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
 from ovgme_builder.domain.upload import UploadFile
 
 _log = getLogger(__name__)
@@ -71,24 +71,33 @@ class ProjectService:
         with self._repository.transaction() as records:
             return records.get(project_id)
 
-    def create(self, metadata: PackageMetadata) -> Project:
+    def create(
+        self, metadata: PackageMetadata, *, destination: DestinationDetails | None = None
+    ) -> Project:
         with self._mutation() as records:
-            project = _new_project(metadata, uuid4())
+            project = _new_project(metadata, uuid4(), destination)
             self._storage.create(project.payload_id)
             records.insert(project)
             return project
 
-    def update(self, project_id: UUID, revision: int, metadata: PackageMetadata) -> Project:
+    def update(
+        self,
+        project_id: UUID,
+        revision: int,
+        metadata: PackageMetadata,
+        *,
+        destination: DestinationDetails | None = None,
+    ) -> Project:
         with self._mutation() as records:
             current = _checked(records, project_id, revision)
-            updated = _next_revision(current, metadata=metadata)
+            updated = _next_revision(current, metadata=metadata, destination=destination)
             records.update(updated, revision)
             return updated
 
     def duplicate(self, project_id: UUID, revision: int) -> Project:
         with self._mutation() as records:
             current = _checked(records, project_id, revision)
-            duplicate = _new_project(current.metadata, uuid4())
+            duplicate = _new_project(current.metadata, uuid4(), current.destination)
             self._storage.clone(current.payload_id, duplicate.payload_id)
             records.insert(duplicate)
             return duplicate
@@ -175,14 +184,16 @@ class ProjectService:
                 self._storage.path(project.payload_id), project.metadata, output
             )
 
-    def import_archive(self, archive: Path, target: TargetProfile) -> Project:
+    def import_archive(
+        self, archive: Path, target: TargetProfile, *, destination: DestinationDetails | None = None
+    ) -> Project:
         """Archive is a staged, application-controlled upload."""
         with self._mutation() as records:
             payload_id = uuid4()
             plan = self._packages.import_archive(
                 archive, target, self._storage.allocate(payload_id)
             )
-            project = _new_project(plan.metadata, payload_id)
+            project = _new_project(plan.metadata, payload_id, destination)
             records.insert(project)
             return project
 
@@ -204,9 +215,11 @@ class ProjectService:
                 _log.warning("Project snapshot cleanup deferred (%s)", type(error).__name__)
 
 
-def _new_project(metadata: PackageMetadata, payload_id: UUID) -> Project:
+def _new_project(
+    metadata: PackageMetadata, payload_id: UUID, destination: DestinationDetails | None
+) -> Project:
     now = datetime.now(UTC)
-    return Project(uuid4(), metadata, now, now, 1, payload_id)
+    return Project(uuid4(), metadata, now, now, 1, payload_id, destination or DestinationDetails())
 
 
 def _checked(records: ProjectRecords, project_id: UUID, revision: int) -> Project:
@@ -217,12 +230,17 @@ def _checked(records: ProjectRecords, project_id: UUID, revision: int) -> Projec
 
 
 def _next_revision(
-    project: Project, *, metadata: PackageMetadata | None = None, payload_id: UUID | None = None
+    project: Project,
+    *,
+    metadata: PackageMetadata | None = None,
+    payload_id: UUID | None = None,
+    destination: DestinationDetails | None = None,
 ) -> Project:
     return replace(
         project,
         metadata=metadata if metadata is not None else project.metadata,
         payload_id=payload_id if payload_id is not None else project.payload_id,
+        destination=destination if destination is not None else project.destination,
         revision=project.revision + 1,
         updated_at=max(project.updated_at, datetime.now(UTC)),
     )

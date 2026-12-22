@@ -1,8 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-from sqlite3 import IntegrityError, connect
-from uuid import uuid4
+from sqlite3 import IntegrityError, OperationalError, connect
+from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -12,7 +12,7 @@ from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError
-from ovgme_builder.domain.project import ProjectNotFound, RevisionConflict
+from ovgme_builder.domain.project import DestinationDetails, ProjectNotFound, RevisionConflict
 from ovgme_builder.infrastructure.project_storage import FileProjectStorage
 from ovgme_builder.infrastructure.sqlite_projects import SQLiteProjectRepository
 from ovgme_builder.infrastructure.zip_engine import ZipPackageEngine
@@ -275,3 +275,147 @@ def test_storage_rejects_symlinked_ancestor_and_orphan(tmp_path: Path) -> None:
     with pytest.raises(PackageError, match="reparse|Symbolic"):
         projects.recover()
     assert (outside / "protected.txt").read_bytes() == b"unchanged"
+
+
+def create_v1_fixture(tmp_path: Path, target: TargetProfile) -> tuple[UUID, UUID, str]:
+    project_id, payload_id = uuid4(), uuid4()
+    stamp = "2026-12-01T12:34:56+00:00"
+    path = tmp_path / "projects.sqlite3"
+    # Historical v1 schema: retain an independent fixture, not the current creation DDL.
+    with connect(path) as db:
+        db.execute("""
+            CREATE TABLE projects (
+                id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
+                target TEXT NOT NULL CHECK(target IN ('saved_games', 'installation')),
+                version TEXT, description TEXT, author TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK(revision >= 1),
+                payload_id TEXT NOT NULL UNIQUE
+            )
+        """)
+        db.execute("PRAGMA user_version = 1")
+        db.execute(
+            "INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                project_id.hex,
+                "Legacy Mod",
+                target.value,
+                "1.0.0.0",
+                "Description",
+                "Author",
+                stamp,
+                stamp,
+                7,
+                payload_id.hex,
+            ),
+        )
+    storage = FileProjectStorage(tmp_path / "payloads")
+    storage.create(payload_id)
+    (storage.path(payload_id) / "original.txt").write_bytes(b"legacy")
+    return project_id, payload_id, stamp
+
+
+@pytest.mark.parametrize("target", [TargetProfile.SAVED_GAMES, TargetProfile.INSTALLATION])
+def test_migrate_v1_preserves_existing_project_and_payload(
+    tmp_path: Path, target: TargetProfile
+) -> None:
+    project_id, payload_id, stamp = create_v1_fixture(tmp_path, target)
+    path = tmp_path / "projects.sqlite3"
+    storage = FileProjectStorage(tmp_path / "payloads")
+    projects = service(tmp_path)
+    projects.recover()
+    existing = projects.get(project_id)
+    assert existing.metadata == PackageMetadata(
+        "Legacy Mod", target, "1.0.0.0", "Description", "Author"
+    )
+    assert existing.payload_id == payload_id and existing.revision == 7
+    assert existing.created_at.isoformat() == stamp and existing.updated_at.isoformat() == stamp
+    assert existing.destination == DestinationDetails()
+    assert existing.destination_label == target.label
+    assert (storage.path(payload_id) / "original.txt").read_bytes() == b"legacy"
+    assert service(tmp_path).get(project_id) == existing
+    with connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
+    generic = projects.create(PackageMetadata("Generic Mod", TargetProfile.GENERIC))
+    assert generic.metadata.target == TargetProfile.GENERIC
+
+
+def test_v1_failed_migration_rolls_back_table_and_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ovgme_builder.infrastructure import sqlite_projects
+
+    project_id, payload_id, _ = create_v1_fixture(tmp_path, TargetProfile.SAVED_GAMES)
+    path = tmp_path / "projects.sqlite3"
+    with connect(path) as db:
+        original = db.execute("SELECT * FROM projects").fetchall()
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite_projects, "_CREATE_PROJECTS", "INVALID SQL")
+        with pytest.raises(OperationalError):
+            SQLiteProjectRepository(path)
+    with connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("SELECT * FROM projects").fetchall() == original
+        assert (
+            db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'projects_v1'").fetchone()[
+                0
+            ]
+            == 0
+        )
+    projects = service(tmp_path)
+    assert projects.get(project_id).payload_id == payload_id
+    storage = FileProjectStorage(tmp_path / "payloads")
+    assert (storage.path(payload_id) / "original.txt").read_bytes() == b"legacy"
+
+
+@pytest.mark.parametrize("target", [TargetProfile.GENERIC, TargetProfile.MSFS_COMMUNITY])
+def test_generic_destination_is_project_only_and_persists(
+    tmp_path: Path, target: TargetProfile
+) -> None:
+    projects = service(tmp_path)
+    # An existing external directory is deliberately used as the reference. No operation
+    # may access it, install into it, or leak its path into the archive.
+    outside = tmp_path / "external-app"
+    outside.mkdir()
+    (outside / "original.txt").write_bytes(b"untouched")
+    destination = DestinationDetails("Example Editor", str(outside))
+    metadata = PackageMetadata("Editor Colors", target, "1.0.0.0")
+    project = projects.create(metadata, destination=destination)
+    project = projects.add_file(project.id, 1, "settings/themes/blue.ini", BytesIO(b"blue"), 4)
+    assert service(tmp_path).get(project.id).destination == destination
+    assert project.destination_label == "Example Editor"
+    duplicate = projects.duplicate(project.id, project.revision)
+    assert duplicate.destination == destination
+    changed = projects.update(project.id, project.revision, metadata)
+    assert changed.destination == destination
+    output = tmp_path / "archives"
+    output.mkdir()
+    archive = projects.export(changed.id, changed.revision, output)
+    with ZipFile(archive) as zipped:
+        assert zipped.read("Editor Colors/settings/themes/blue.ini") == b"blue"
+        assert zipped.read("VERSION.txt") == b"1.0.0.0"
+        assert not any(
+            "external-app" in name or "Example Editor" in name for name in zipped.namelist()
+        )
+        assert all(str(outside).encode() not in zipped.read(name) for name in zipped.namelist())
+    imported = projects.import_archive(archive, TargetProfile.GENERIC, destination=destination)
+    assert imported.destination == destination
+    assert imported.metadata.target == TargetProfile.GENERIC
+    assert imported.metadata.version == metadata.version
+    cleared = projects.update(
+        imported.id, imported.revision, imported.metadata, destination=DestinationDetails()
+    )
+    assert cleared.destination == DestinationDetails()
+    assert cleared.destination_label == TargetProfile.GENERIC.label
+    assert (outside / "original.txt").read_bytes() == b"untouched"
+    assert [p.name for p in outside.iterdir()] == ["original.txt"]
+
+
+@pytest.mark.parametrize(
+    ("name", "root"),
+    [("a" * 121, None), ("bad\nlabel", None), (None, "a" * 1025), (None, "bad\x00root")],
+)
+def test_invalid_destination_details(name: str | None, root: str | None) -> None:
+    with pytest.raises(PackageError, match="Destination"):
+        DestinationDetails(name, root)

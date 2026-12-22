@@ -4,7 +4,7 @@
 <section class="dashboard-heading">
   <div>
     <h1>OVGME Package Builder</h1>
-    <p class="text-body-secondary mb-0">Build and manage DCS World mod packages in your local workspace.</p>
+    <p class="text-body-secondary mb-0">Build and manage OvGME mod packages for any application.</p>
   </div>
   <div class="d-flex flex-wrap gap-2">
     <button type="button" class="btn btn-outline-secondary" data-open-dialog="import-dialog">Import ZIP</button>
@@ -20,7 +20,7 @@
           <span class="package-symbol" aria-hidden="true"><span></span></span>
           <div class="flex-grow-1 min-width-0">
             <a class="project-name" href="{{ url_for('web.editor', project_id=project.id) }}">{{ project.metadata.name }}</a>
-            <div class="text-body-secondary small mt-1">{{ 'Saved Games' if project.metadata.target.value == 'saved_games' else 'Installation directory' }}</div>
+            <div class="text-body-secondary small mt-1 destination-label">{{ project.destination_label }}</div>
           </div>
           {% if project.metadata.version %}<span class="version-tag">v{{ project.metadata.version }}</span>{% endif %}
         </div>

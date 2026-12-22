@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ovgme-package-builder"
 version = "0.1.0"
-description = "Create OvGME-compatible DCS World mod packages."
+description = "Create OvGME-compatible mod packages for any application."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

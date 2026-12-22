@@ -285,3 +285,105 @@ def test_batch_limit_rejection_is_explicit(tmp_path: Path) -> None:
     assert response.status_code == 400
     assert "4 > 3 bytes" in response.get_json()["error"]
     assert b"Revision 1" in client.get(project).data
+
+
+def test_custom_destination_creation_and_import(client: FlaskClient) -> None:
+    csrf = token(client)
+    index = client.get("/")
+    assert b'value="generic" selected' in index.data
+    assert b"Microsoft Flight Simulator" in index.data
+    data = {
+        "name": "Paint Scheme",
+        "target": "generic",
+        "version": "1.2.3.4",
+        "destination_name": "Custom Application",
+        "destination_root": r"C:\Apps\MyTool",
+        "csrf_token": csrf,
+    }
+    created = client.post("/projects", data=data)
+    assert created.status_code == 303
+    assert created.location
+    project = created.location
+    editor = client.get(project)
+    assert b"Custom Application" in editor.data
+    assert rb"C:\Apps\MyTool" in editor.data
+    response = client.post(
+        project + "/files",
+        data={
+            "revision": "1",
+            "paths": "config/colors.ini",
+            "files": (BytesIO(b"blue"), "colors.ini"),
+            "csrf_token": csrf,
+        },
+    )
+    assert response.status_code == 200
+    downloaded = client.post(
+        project + "/export", data={"revision": "2", "csrf_token": csrf}, buffered=True
+    )
+    assert downloaded.status_code == 200
+    with ZipFile(BytesIO(downloaded.data)) as archive:
+        assert archive.read("Paint Scheme/config/colors.ini") == b"blue"
+        assert archive.read("VERSION.txt") == b"1.2.3.4"
+        assert all("MyTool" not in name for name in archive.namelist())
+    imported = client.post(
+        "/import",
+        data={
+            "archive": (BytesIO(downloaded.data), "Paint Scheme.zip"),
+            "target": "msfs_community",
+            "destination_name": "Another App",
+            "destination_root": "/some/location",
+            "csrf_token": csrf,
+        },
+    )
+    assert imported.status_code == 303 and imported.location
+    assert b"Another App" in client.get(imported.location).data
+    assert b"/some/location" in client.get(imported.location).data
+    updated = client.post(
+        imported.location + "/metadata",
+        data={
+            "revision": "1",
+            "name": "Paint Scheme",
+            "target": "generic",
+            "version": "1.2.3.4",
+            "destination_name": "",
+            "destination_root": "",
+            "csrf_token": csrf,
+        },
+    )
+    assert updated.status_code == 303
+    assert b"Generic / custom application" in client.get(imported.location).data
+
+
+def test_invalid_destination_is_atomic(client: FlaskClient) -> None:
+    csrf = token(client)
+    response = client.post(
+        "/projects",
+        data={
+            "name": "Bad",
+            "target": "generic",
+            "destination_name": "x" * 121,
+            "csrf_token": csrf,
+        },
+    )
+    assert response.status_code == 400
+    assert b"Destination" in response.data
+    assert b"Start your first mod package" in client.get("/").data
+
+
+def test_destination_reference_is_escaped(client: FlaskClient) -> None:
+    csrf = token(client)
+    result = client.post(
+        "/projects",
+        data={
+            "name": "Custom",
+            "target": "generic",
+            "csrf_token": csrf,
+            "destination_name": "<script>alert(1)</script>",
+            "destination_root": 'C:/Apps/"custom"',
+        },
+    )
+    assert result.status_code == 303 and result.location
+    for response in (client.get("/"), client.get(result.location)):
+        assert b"<script>alert(1)</script>" not in response.data
+        assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in response.data
+    assert b"C:/Apps/&#34;custom&#34;" in client.get(result.location).data

@@ -17,8 +17,21 @@ _VERSION = re.compile(VERSION_PATTERN)
 
 
 class TargetProfile(StrEnum):
+    """Convenience presets only; none changes the archive layout."""
+
+    GENERIC = "generic"
     SAVED_GAMES = "saved_games"
     INSTALLATION = "installation"
+    MSFS_COMMUNITY = "msfs_community"
+
+    @property
+    def label(self) -> str:
+        return {
+            TargetProfile.GENERIC: "Generic / custom application",
+            TargetProfile.SAVED_GAMES: "DCS Saved Games",
+            TargetProfile.INSTALLATION: "DCS installation directory",
+            TargetProfile.MSFS_COMMUNITY: "Microsoft Flight Simulator Community",
+        }[self]
 
 
 def validate_ascii_text(value: str, label: str) -> None:
