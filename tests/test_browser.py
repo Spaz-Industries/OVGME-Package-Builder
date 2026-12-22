@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from importlib.metadata import version as package_version
 from os import environ
 from pathlib import Path
 from threading import Event, Thread
@@ -248,7 +249,9 @@ def test_legacy_library_menu_and_local_deployment(
             page.get_by_text("Help", exact=True).click()
             page.get_by_role("link", name="About").click()
             expect(page.get_by_role("heading", name="About OVGME Package Builder")).to_be_visible()
-            expect(page.get_by_text("Version 0.1.0", exact=False)).to_be_visible()
+            expect(
+                page.get_by_text(f"Version {package_version('ovgme-package-builder')}", exact=False)
+            ).to_be_visible()
             page.get_by_text("File", exact=True).click()
             page.get_by_role("link", name="Legacy package library").click()
             page.get_by_label("Archive directory", exact=True).fill(str(tmp_path))
