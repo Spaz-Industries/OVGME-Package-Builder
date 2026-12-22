@@ -52,7 +52,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             page.get_by_role("button", name="+ New project").click()
             dialog = page.get_by_role("dialog", name="Create project")
             dialog.get_by_label("Package name").fill("Editor Demo")
-            dialog.get_by_label("Version").fill("1.0")
+            dialog.get_by_label("Version").fill("1.0.0.0")
             dialog.get_by_label("Author").fill("Test Author")
             dialog.get_by_label("Destination profile").select_option("saved_games")
             dialog.get_by_role("button", name="Create project").click()
@@ -111,6 +111,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             expect(workspace.get_by_text("dropped.txt", exact=True)).to_have_count(0)
 
             page.get_by_label("Package name").fill("Final Demo")
+            page.get_by_label("Version").fill("1.0.0.1")
             page.get_by_label("Destination profile").select_option("installation")
             page.get_by_role("button", name="Save properties").click()
             expect(page.get_by_role("heading", name="Final Demo", exact=True)).to_be_visible()
@@ -130,6 +131,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             from zipfile import ZipFile
 
             with ZipFile(archive) as zipped:
+                assert zipped.read("VERSION.txt") == b"1.0.0.1"
                 assert zipped.read("Final Demo/Mods/renamed.txt") == b"fixture"
                 assert zipped.read("Final Demo/Mods/Textures/sample.txt") == b"texture"
                 assert "Final Demo/Mods/dropped.txt" not in zipped.namelist()
@@ -149,6 +151,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             modal.get_by_label("Destination profile").select_option("installation")
             modal.get_by_role("button", name="Import package").click()
             expect(page.get_by_text("Package imported as a new project.")).to_be_visible()
+            expect(page.get_by_label("Version")).to_have_value("1.0.0.1")
             expect(page.get_by_text("Final Demo/Mods/renamed.txt", exact=True)).to_be_visible()
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.get_by_role("heading", name="Package properties")).to_be_visible()

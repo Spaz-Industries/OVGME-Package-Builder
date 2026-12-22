@@ -9,13 +9,17 @@ from ovgme_builder.domain.package import (
 from ovgme_builder.domain.paths import PackageError, PathIndex, path_parts
 
 
-@pytest.mark.parametrize("version", ["0", "1.2", "01.2.003", "10.23.456", None])
+@pytest.mark.parametrize(
+    "version", ["0", "1.2", "01.2.003", "10.23.456", "1.0.0.0", "01.02.003.0004", None]
+)
 def test_valid_versions(version: str | None) -> None:
     metadata = PackageMetadata("Example Aircraft", TargetProfile.SAVED_GAMES, version)
     assert metadata.version == version
+    if version is not None:
+        assert metadata.metadata_files()["VERSION.txt"] == version.encode("ascii")
 
 
-@pytest.mark.parametrize("version", ["", "v1", "1.2.3.4", "1..2", "1.2-beta", "１", "1\n", "-1"])
+@pytest.mark.parametrize("version", ["", "v1", "1.2.3.4.5", "1..2", "1.2-beta", "１", "1\n", "-1"])
 def test_invalid_versions(version: str) -> None:
     with pytest.raises(PackageError, match="version"):
         PackageMetadata("Demo", TargetProfile.SAVED_GAMES, version)

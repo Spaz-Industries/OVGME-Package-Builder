@@ -96,7 +96,7 @@ def test_package_import(client: FlaskClient, async_request: bool) -> None:
     source = BytesIO()
     with ZipFile(source, "w") as archive:
         archive.writestr("Imported/Mods/a.txt", b"payload")
-        archive.writestr("VERSION.txt", "1")
+        archive.writestr("VERSION.TXT", "1.0.0.0")
     source.seek(0)
     response = client.post(
         "/import",
@@ -110,7 +110,28 @@ def test_package_import(client: FlaskClient, async_request: bool) -> None:
         assert response.status_code == 303
         location = response.location
     assert location
-    assert b"Imported/Mods/a.txt" in client.get(location).data
+    editor = client.get(location)
+    assert b"Imported/Mods/a.txt" in editor.data
+    assert b'value="1.0.0.0"' in editor.data
+    assert b'pattern="[0-9]+(?:\\.[0-9]+){0,3}"' in editor.data
+    updated = client.post(
+        location + "/metadata",
+        data={
+            "revision": "1",
+            "name": "Imported",
+            "version": "1.0.0.1",
+            "target": "installation",
+            "csrf_token": csrf,
+        },
+    )
+    assert updated.status_code == 303
+    downloaded = client.post(
+        location + "/export", data={"revision": "2", "csrf_token": csrf}, buffered=True
+    )
+    assert downloaded.status_code == 200
+    with ZipFile(BytesIO(downloaded.data)) as rebuilt:
+        assert rebuilt.read("VERSION.txt") == b"1.0.0.1"
+        assert rebuilt.read("Imported/Mods/a.txt") == b"payload"
 
 
 def test_web_rejects_csrf_remote_host_and_unconfirmed_deletion(client: FlaskClient) -> None:

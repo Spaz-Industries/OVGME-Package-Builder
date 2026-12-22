@@ -12,7 +12,8 @@ DESCRIPTION_FILE = "description.txt"
 _METADATA_NAMES = frozenset(
     name.casefold() for name in (VERSION_FILE, README_FILE, DESCRIPTION_FILE)
 )
-_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+){0,2}\Z")
+VERSION_PATTERN = r"[0-9]+(?:\.[0-9]+){0,3}"
+_VERSION = re.compile(VERSION_PATTERN)
 
 
 class TargetProfile(StrEnum):
@@ -43,7 +44,7 @@ class PackageMetadata:
         if not isinstance(self.target, TargetProfile):
             raise PackageError("Select a valid destination profile")
         if self.version is not None and not _VERSION.fullmatch(self.version):
-            raise PackageError("Invalid version: use one to three ASCII numeric components")
+            raise PackageError("Invalid version: use one to four ASCII numeric components")
         for key, text in (("description", self.description), ("author", self.author)):
             if text is not None:
                 validate_ascii_text(text, key)

@@ -21,7 +21,7 @@
 <div class="row g-2 mb-3">
   <div class="col-5">
     <label class="form-label" for="{{ prefix }}-version">Version</label>
-    <input class="form-control" id="{{ prefix }}-version" name="version" value="{{ metadata.version or '' if metadata else '' }}" placeholder="1.0.0" pattern="[0-9]+(\.[0-9]+){0,2}">
+    <input class="form-control" id="{{ prefix }}-version" name="version" value="{{ metadata.version or '' if metadata else '' }}" placeholder="1.0.0.0" pattern="{{ version_pattern }}" title="One to four dot-separated numeric components">
   </div>
   <div class="col-7">
     <label class="form-label" for="{{ prefix }}-author">Author</label>

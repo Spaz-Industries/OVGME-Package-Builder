@@ -27,7 +27,7 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
-from ovgme_builder.domain.package import PackageMetadata, TargetProfile
+from ovgme_builder.domain.package import VERSION_PATTERN, PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError, validate_component
 from ovgme_builder.domain.project import ProjectNotFound, RevisionConflict
 from ovgme_builder.domain.upload import UploadFile
@@ -52,7 +52,11 @@ def _csrf_token() -> str:
 
 @bp.context_processor
 def _template_context() -> dict[str, object]:
-    return {"csrf_token": _csrf_token, "archive_limits": _limits()}
+    return {
+        "csrf_token": _csrf_token,
+        "archive_limits": _limits(),
+        "version_pattern": VERSION_PATTERN,
+    }
 
 
 @bp.before_request

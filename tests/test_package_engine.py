@@ -70,6 +70,36 @@ def test_legacy_metadata_and_implicit_directories(tmp_path: Path, description: s
     assert (tmp_path / "import/Mods/a.lua").read_bytes() == b"hello"
 
 
+def test_four_component_version_roundtrip(tmp_path: Path) -> None:
+    stem = "Synthetic-Components-1.0.0.0-OVGME"
+    content = b"synthetic input file"
+    path = synthetic_zip(
+        tmp_path / f"{stem}.zip",
+        [
+            ("README.TXT", b"Test description"),
+            ("VERSION.TXT", b"1.0.0.0"),
+            (f"{stem}/", b""),
+            (f"{stem}/Config/Input/", b""),
+            (f"{stem}/Config/Input/test.lua", content),
+        ],
+    )
+    engine = ZipPackageEngine()
+    destination = tmp_path / "imported"
+    imported = engine.import_archive(path, TargetProfile.SAVED_GAMES, destination)
+    assert imported.metadata.version == "1.0.0.0"
+    assert imported.metadata.description == "Test description"
+    assert (destination / "Config/Input/test.lua").read_bytes() == content
+    output = tmp_path / "output"
+    output.mkdir()
+    rebuilt = engine.export(destination, imported.metadata, output)
+    with ZipFile(rebuilt) as archive:
+        assert archive.read("VERSION.txt") == b"1.0.0.0"
+        assert archive.read(f"{stem}/Config/Input/test.lua") == content
+        assert archive.testzip() is None
+    with ZipFile(path) as archive:
+        assert archive.read("VERSION.TXT") == b"1.0.0.0"
+
+
 def test_accepts_unversioned_import(tmp_path: Path) -> None:
     path = synthetic_zip(tmp_path / "Demo.zip", [("Demo/a", b"a")])
     plan = ZipPackageEngine().import_archive(path, TargetProfile.INSTALLATION, tmp_path / "out")
@@ -92,6 +122,7 @@ def test_accepts_unversioned_import(tmp_path: Path) -> None:
         [("Demo/a", b"a"), ("unexpected.txt", b"x")],
         [("Demo/a", b"a"), ("README.txt", b"x"), ("description.txt", b"y")],
         [("Demo/a", b"a"), ("VERSION.txt", b"v1")],
+        [("Demo/a", b"a"), ("VERSION.txt", b"1.2.3.4.5")],
         [("Demo/a", b"a"), ("README.txt", b"\xff")],
         [("Demo/", b"")],
         [("Demo", b"a")],
