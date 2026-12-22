@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 import pytest
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Page, expect, sync_playwright
 from werkzeug.serving import make_server
 
 from ovgme_builder import create_app
@@ -42,6 +42,17 @@ def test_browser_startup(live_url: str) -> None:
             browser.close()
 
 
+def assert_editor_actions_aligned(page: Page) -> None:
+    actions = page.locator(".editor-actions button")
+    expect(actions).to_have_count(3)
+    boxes = actions.evaluate_all(
+        "(buttons) => buttons.map(button => { "
+        "const {top, height} = button.getBoundingClientRect(); return {top, height}; })"
+    )
+    assert all(abs(box["top"] - boxes[0]["top"]) < 1 for box in boxes), boxes
+    assert all(abs(box["height"] - boxes[0]["height"]) < 1 for box in boxes), boxes
+
+
 @pytest.mark.browser
 def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> None:
     with sync_playwright() as playwright:
@@ -62,6 +73,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             dialog.get_by_role("button", name="Create project").click()
             expect(page.get_by_role("heading", name="Editor Demo", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="Download ZIP")).to_be_disabled()
+            assert_editor_actions_aligned(page)
             expect(page.get_by_label("Destination name (optional)")).to_have_value(
                 "Example Application"
             )
@@ -90,6 +102,16 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             )
             expect(workspace.get_by_text("entry.txt", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="Download ZIP")).to_be_enabled()
+            assert_editor_actions_aligned(page)
+
+            # Visible feedback under Duplicate must not move the other buttons.
+            feedback = page.locator(".editor-actions [data-transfer-error]")
+            feedback.evaluate("(node) => node.textContent = 'Try again.'")
+            expect(feedback).to_be_visible()
+            assert_editor_actions_aligned(page)
+            feedback.evaluate("(node) => node.textContent = ''")
+            expect(feedback).not_to_be_visible()
+            assert_editor_actions_aligned(page)
 
             folder = tmp_path / "Textures"
             folder.mkdir()
@@ -172,6 +194,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             expect(page.get_by_text("Final Demo/Mods/renamed.txt", exact=True)).to_be_visible()
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.get_by_role("heading", name="Package properties")).to_be_visible()
+            assert_editor_actions_aligned(page)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         finally:
             browser.close()
