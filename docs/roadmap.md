@@ -16,6 +16,16 @@
 3. ZIP reader tests for valid legacy metadata, implicit directories, wrong stem, missing/invalid version, traversal/links/device names/collisions, corruption and streaming quotas. Validate before commit to storage.
 4. Integration tests for import/export round-trip; actual OvGME client smoke in a disposable Windows directory with enable/disable. Record evidence and known incompatibilities.
 
+## Phase 2 test-first strategy
+
+1. Create, list, update, duplicate and delete persisted projects; reopen the SQLite
+   database and verify IDs, revisions, timestamps, metadata and payloads.
+2. Exercise independent payload copies and import/export using the existing engine.
+3. Inject a database commit-path failure, malformed imports, unsafe paths, Windows
+   collisions, invalid streams and limits; verify the committed snapshot is preserved.
+4. Race two edits to the same revision; reject the stale writer. Recover orphaned
+   snapshots while preserving live and unrecognized directories.
+
 ## Engineering workflow
 
-Implement one focused backlog issue per PR, keep acceptance criteria explicit, add tests before new behavior, update the compatibility contract when evidence changes. Run all local checks listed in README. CI artifacts provide coverage evidence; no release until client smoke and deployment controls pass. Use GitHub-hosted runners initially; self-hosted release infrastructure can be considered when release packaging exists. No project secrets or user mod data in the repository.
+Implement one focused backlog issue per PR, keep acceptance criteria explicit, add tests before new behavior, update the compatibility contract when evidence changes. Run all local checks listed in README. CI artifacts provide coverage evidence; no release until client smoke and deployment controls pass. PR quality runs and Chromium smoke stay GitHub-hosted; trusted main quality runs use configured organization self-hosted runners. YAML-only edits do not trigger automatic CI. No project secrets or user mod data in the repository.
