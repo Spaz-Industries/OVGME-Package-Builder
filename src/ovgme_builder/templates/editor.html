@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "forms.html" import revision, metadata_fields, dialog_heading with context %}
+{% block title %}{{ project.metadata.name }} · OVGME Package Builder{% endblock %}
+{% block main_class %}app-main editor-main{% endblock %}
+{% block content %}
+<section class="editor-heading">
+  <div class="min-width-0">
+    <a class="back-link small" href="{{ url_for('web.home') }}">← All projects</a>
+    <h1>{{ project.metadata.name }}</h1>
+    <div class="editor-meta"><span>{{ 'DCS Saved Games' if project.metadata.target.value == 'saved_games' else 'DCS installation directory' }}</span><span class="meta-divider"></span><span>Revision {{ project.revision }}</span><span class="meta-divider"></span><span>{{ file_count }} file{{ 's' if file_count != 1 else '' }}</span><span class="meta-divider"></span><span id="total-size" data-bytes="{{ total_bytes }}"></span></div>
+  </div>
+  <div class="editor-actions">
+    <form method="post" action="{{ url_for('web.duplicate', project_id=project.id) }}">{{ revision(project) }}<button class="btn btn-outline-secondary" type="submit">Duplicate</button></form>
+    <button class="btn btn-outline-danger" type="button" data-open-dialog="delete-project-dialog">Delete</button>
+    <form method="post" action="{{ url_for('web.export', project_id=project.id) }}" data-export-form>{{ revision(project) }}<button class="btn btn-primary" type="submit" {% if not view.plan %}disabled{% endif %}>Download ZIP</button></form>
+  </div>
+</section>
+<div class="editor-layout" id="editor-layout" data-project-id="{{ project.id }}" data-revision="{{ project.revision }}" data-upload-url="{{ url_for('web.upload', project_id=project.id) }}"
+     data-max-total-bytes="{{ archive_limits.max_total_bytes }}" data-max-file-bytes="{{ archive_limits.max_file_bytes }}" data-max-entries="{{ archive_limits.max_entries }}">
+  <aside class="editor-panel tree-panel" aria-labelledby="tree-title">
+    <div class="panel-header"><h2 id="tree-title">Folders</h2><button type="button" title="Create folder" aria-label="Create folder" class="btn btn-sm btn-outline-secondary" data-new-folder>+</button></div>
+    <nav class="tree-content" id="folder-tree" aria-label="Package folder tree"></nav>
+    <div class="panel-bottom text-body-secondary small">Paths are relative to the selected DCS root.</div>
+  </aside>
+  <button type="button" class="panel-resizer" role="separator" aria-label="Resize folder panel" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="360" aria-valuenow="240" data-resize="tree"></button>
+  <section class="editor-panel workspace-panel" aria-labelledby="workspace-title">
+    <div class="panel-header"><h2 id="workspace-title">Workspace</h2><div class="d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" type="button" data-new-folder>New folder</button></div></div>
+    <nav class="workspace-breadcrumb" id="breadcrumbs" aria-label="Current folder"></nav>
+    <div class="workspace-toolbar">
+      <button type="button" class="btn btn-sm btn-primary" id="pick-files">+ Upload files</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="pick-folder">Upload folder</button>
+      <input id="file-picker" type="file" multiple class="visually-hidden" tabindex="-1" aria-label="Choose files">
+      <input id="folder-picker" type="file" multiple webkitdirectory class="visually-hidden" tabindex="-1" aria-label="Choose folder">
+    </div>
+    <div id="drop-zone" class="drop-zone"><span class="drop-icon" aria-hidden="true">↑</span><div><strong>Drop files or folders here</strong><div class="small text-body-secondary">They will be added to the current folder.</div></div></div>
+    <div class="transfer-status" id="transfer-status" hidden>
+      <progress id="transfer-progress" max="100" aria-label="Upload progress"></progress>
+      <div class="d-flex justify-content-between align-items-center gap-2"><span id="transfer-label" role="status" class="small"></span><button type="button" class="btn btn-sm btn-outline-secondary" id="cancel-upload">Cancel upload</button></div>
+    </div>
+    <div id="workspace-error" class="text-danger small workspace-error" role="alert"></div>
+    <div class="workspace-table">
+      <table class="table table-hover mb-0">
+        <thead><tr><th scope="col">Name</th><th scope="col" class="size-column">Size</th><th scope="col" class="text-end">Actions</th></tr></thead>
+        <tbody id="file-rows"></tbody>
+      </table>
+      <div class="workspace-empty" id="workspace-empty" hidden><strong>This folder is empty</strong><p class="text-body-secondary small mb-0">Upload files or create a folder to get started.</p></div>
+    </div>
+    <div class="panel-bottom text-body-secondary small" id="workspace-count" role="status"></div>
+  </section>
+  <button type="button" class="panel-resizer" role="separator" aria-label="Resize properties panel" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="450" aria-valuenow="320" data-resize="properties"></button>
+  <aside class="editor-panel properties-panel" aria-labelledby="properties-title">
+    <div class="panel-header"><h2 id="properties-title">Package properties</h2></div>
+    <div class="properties-content">
+      <form method="post" action="{{ url_for('web.metadata', project_id=project.id) }}">{{ revision(project) }}{{ metadata_fields(project.metadata, 'edit') }}<button class="btn btn-primary w-100" type="submit">Save properties</button></form>
+      <section class="preview-section" aria-labelledby="preview-title">
+        <div class="d-flex justify-content-between align-items-center gap-2"><h2 id="preview-title">Package preview</h2>{% if view.plan %}<span class="validation-tag validation-ok">Ready</span>{% else %}<span class="validation-tag validation-warning">Draft</span>{% endif %}</div>
+        <div class="archive-name">{{ project.metadata.filename }}</div>
+        {% if view.plan %}
+          <p class="small text-body-secondary mb-2">Validation passed for {{ view.plan.archive_names|length }} archive entries.</p>
+          <details open><summary class="small">Archive structure</summary><ul class="archive-list">{% for path in view.plan.archive_names[:200] %}<li>{{ path }}</li>{% endfor %}</ul>{% if view.plan.archive_names|length > 200 %}<p class="small text-body-secondary">Showing first 200 entries.</p>{% endif %}</details>
+        {% else %}
+          <p class="small text-warning mb-0" role="status">{{ view.validation_error }}</p>
+        {% endif %}
+        <p class="small text-body-secondary mt-3 mb-0" id="export-status" role="status"></p>
+      </section>
+    </div>
+  </aside>
+</div>
+<noscript><p class="alert alert-warning">Enable JavaScript to use the folder tree, file picker and drag-and-drop editor.</p></noscript>
+<script id="payload-data" type="application/json">{{ entries|tojson }}</script>
+<dialog id="folder-dialog" class="app-dialog" aria-labelledby="folder-dialog-title">
+  <form method="post" action="{{ url_for('web.folder', project_id=project.id) }}" id="folder-form">
+    {{ dialog_heading('Create folder', 'folder-dialog-title') }}
+    <div class="dialog-body">{{ revision(project) }}<input type="hidden" name="path" id="new-folder-path"><label for="new-folder-name" class="form-label">Folder name</label><input id="new-folder-name" class="form-control" maxlength="255" required></div>
+    <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button type="submit" class="btn btn-primary">Create folder</button></div>
+  </form>
+</dialog>
+<dialog id="rename-dialog" class="app-dialog" aria-labelledby="rename-dialog-title">
+  <form method="post" action="{{ url_for('web.rename', project_id=project.id) }}">
+    {{ dialog_heading('Rename item', 'rename-dialog-title') }}
+    <div class="dialog-body">{{ revision(project) }}<input type="hidden" name="path" id="rename-path"><label for="rename-name" class="form-label">New name</label><input type="text" name="name" class="form-control" id="rename-name" maxlength="255" required></div>
+    <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button type="submit" class="btn btn-primary">Rename</button></div>
+  </form>
+</dialog>
+<dialog id="remove-dialog" class="app-dialog" aria-labelledby="remove-dialog-title">
+  <form method="post" action="{{ url_for('web.remove', project_id=project.id) }}">
+    {{ dialog_heading('Delete item', 'remove-dialog-title') }}
+    <div class="dialog-body">{{ revision(project) }}<input type="hidden" name="path" id="remove-path"><p>Delete <strong id="remove-name"></strong> and any contents? This cannot be undone.</p><div class="form-check"><input class="form-check-input" type="checkbox" name="confirm" value="yes" id="confirm-item" required><label class="form-check-label" for="confirm-item">Confirm deletion</label></div></div>
+    <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button type="submit" class="btn btn-danger">Delete item</button></div>
+  </form>
+</dialog>
+<dialog id="delete-project-dialog" class="app-dialog" aria-labelledby="delete-project-title">
+  <form method="post" action="{{ url_for('web.delete', project_id=project.id) }}">
+    {{ dialog_heading('Delete project', 'delete-project-title') }}
+    <div class="dialog-body">{{ revision(project) }}<p>Delete <strong>{{ project.metadata.name }}</strong> and all of its files? This cannot be undone.</p><div class="form-check"><input type="checkbox" class="form-check-input" name="confirm" value="yes" id="confirm-project" required><label for="confirm-project" class="form-check-label">Confirm deletion</label></div></div>
+    <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-danger" type="submit">Delete project</button></div>
+  </form>
+</dialog>
+{% endblock %}

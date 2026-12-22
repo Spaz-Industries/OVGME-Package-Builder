@@ -26,6 +26,17 @@
 4. Race two edits to the same revision; reject the stale writer. Recover orphaned
    snapshots while preserving live and unrecognized directories.
 
+## Phase 3 test-first strategy
+
+- HTTP/integration tests exercise local Host and remote-address restrictions, CSRF,
+  upload limits, stale edits and confirmed deletion, project CRUD and ZIP import/export.
+- Project service tests verify atomic batch uploads, exact-case lookup, case-only
+  rename, recursive folder deletion, separate payload bytes and failure rollback.
+- Chromium tests run the dashboard/editor journey: create, add folder, file/folder
+  upload, drag/drop, rename, delete, save metadata, theme/resize, download ZIP, duplicate,
+  delete and re-import. Check mobile width and generated archive bytes.
+- Hosted smoke continues on Windows, independently of the self-hosted main quality jobs.
+
 ## Engineering workflow
 
 Implement one focused backlog issue per PR, keep acceptance criteria explicit, add tests before new behavior, update the compatibility contract when evidence changes. Run all local checks listed in README. CI artifacts provide coverage evidence; no release until client smoke and deployment controls pass. PR quality runs and Chromium smoke stay GitHub-hosted; trusted main quality runs use configured organization self-hosted runners. YAML-only edits do not trigger automatic CI. No project secrets or user mod data in the repository.

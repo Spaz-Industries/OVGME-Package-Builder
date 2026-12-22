@@ -1,11 +1,12 @@
 import stat
+import zipfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 import pytest
 
 from ovgme_builder.application.packages import PackageService
-from ovgme_builder.domain.limits import ArchiveLimits
+from ovgme_builder.domain.limits import CLASSIC_ZIP_MAX, ArchiveLimits
 from ovgme_builder.domain.package import PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.infrastructure.zip_engine import ZipPackageEngine
@@ -69,6 +70,36 @@ def test_legacy_metadata_and_implicit_directories(tmp_path: Path, description: s
     assert (tmp_path / "import/Mods/a.lua").read_bytes() == b"hello"
 
 
+def test_four_component_version_roundtrip(tmp_path: Path) -> None:
+    stem = "Synthetic-Components-1.0.0.0-OVGME"
+    content = b"synthetic input file"
+    path = synthetic_zip(
+        tmp_path / f"{stem}.zip",
+        [
+            ("README.TXT", b"Test description"),
+            ("VERSION.TXT", b"1.0.0.0"),
+            (f"{stem}/", b""),
+            (f"{stem}/Config/Input/", b""),
+            (f"{stem}/Config/Input/test.lua", content),
+        ],
+    )
+    engine = ZipPackageEngine()
+    destination = tmp_path / "imported"
+    imported = engine.import_archive(path, TargetProfile.SAVED_GAMES, destination)
+    assert imported.metadata.version == "1.0.0.0"
+    assert imported.metadata.description == "Test description"
+    assert (destination / "Config/Input/test.lua").read_bytes() == content
+    output = tmp_path / "output"
+    output.mkdir()
+    rebuilt = engine.export(destination, imported.metadata, output)
+    with ZipFile(rebuilt) as archive:
+        assert archive.read("VERSION.txt") == b"1.0.0.0"
+        assert archive.read(f"{stem}/Config/Input/test.lua") == content
+        assert archive.testzip() is None
+    with ZipFile(path) as archive:
+        assert archive.read("VERSION.TXT") == b"1.0.0.0"
+
+
 def test_accepts_unversioned_import(tmp_path: Path) -> None:
     path = synthetic_zip(tmp_path / "Demo.zip", [("Demo/a", b"a")])
     plan = ZipPackageEngine().import_archive(path, TargetProfile.INSTALLATION, tmp_path / "out")
@@ -91,6 +122,7 @@ def test_accepts_unversioned_import(tmp_path: Path) -> None:
         [("Demo/a", b"a"), ("unexpected.txt", b"x")],
         [("Demo/a", b"a"), ("README.txt", b"x"), ("description.txt", b"y")],
         [("Demo/a", b"a"), ("VERSION.txt", b"v1")],
+        [("Demo/a", b"a"), ("VERSION.txt", b"1.2.3.4.5")],
         [("Demo/a", b"a"), ("README.txt", b"\xff")],
         [("Demo/", b"")],
         [("Demo", b"a")],
@@ -162,3 +194,70 @@ def test_engine_import_does_not_load_flask() -> None:
         ],
         check=True,
     )
+
+
+def test_default_limits_accept_reported_large_mod() -> None:
+    limits = ArchiveLimits()
+    size = round(3.09 * 1024**3)
+    limits.check_total(size)
+    limits.check_archive(size)
+    limits.check_entry(size, size)
+    limits.check_count(662 + 71 + 2)
+    with pytest.raises(PackageError, match="size exceeds limit"):
+        limits.check_archive(CLASSIC_ZIP_MAX + 1)
+    with pytest.raises(PackageError, match="Total expanded size exceeds limit"):
+        limits.check_total(limits.max_total_bytes + 1)
+    with pytest.raises(PackageError, match="Entry size exceeds limit"):
+        limits.check_entry(limits.max_file_bytes + 1, limits.max_file_bytes + 1)
+
+
+@pytest.mark.parametrize("compression", [ZIP_STORED, ZIP_DEFLATED])
+def test_export_does_not_use_python_zip64_threshold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compression: int
+) -> None:
+    # Exercise the same writer path that must cross the historical 2 GiB boundary,
+    # without creating multi-gigabyte CI fixtures.
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 100)
+    root = tmp_path / "payload"
+    root.mkdir()
+    (root / "first.dat").write_bytes(bytes(range(256)))
+    (root / "later.txt").write_bytes(b"later")
+    engine = ZipPackageEngine(compression=compression)
+    archive_path = engine.export(root, PackageMetadata("Demo", TargetProfile.SAVED_GAMES), tmp_path)
+    with ZipFile(archive_path) as archive:
+        assert archive.getinfo("Demo/later.txt").header_offset > zipfile.ZIP64_LIMIT
+        assert all(info.extract_version < 45 for info in archive.infolist())
+        assert archive.testzip() is None
+    imported = tmp_path / "imported"
+    engine.import_archive(archive_path, TargetProfile.SAVED_GAMES, imported)
+    assert (imported / "first.dat").read_bytes() == bytes(range(256))
+    assert (imported / "later.txt").read_bytes() == b"later"
+
+
+def test_writer_rejects_same_size_changed_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collections.abc import Iterator
+
+    from ovgme_builder.infrastructure import zip_writer
+
+    root = tmp_path / "payload"
+    root.mkdir()
+    (root / "a").write_bytes(b"x")
+    original = zip_writer._file_chunks
+    calls = 0
+
+    def changing_chunks(path: Path, size: int) -> Iterator[bytes]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            path.write_bytes(b"y")
+        yield from original(path, size)
+
+    monkeypatch.setattr(zip_writer, "_file_chunks", changing_chunks)
+    with pytest.raises(PackageError, match="CRC32IntegrityError"):
+        ZipPackageEngine().export(
+            root, PackageMetadata("Demo", TargetProfile.SAVED_GAMES), tmp_path
+        )
+    assert not (tmp_path / "Demo.zip").exists()
+    assert not list(tmp_path.glob(".ovgme-build-*"))

@@ -54,17 +54,22 @@ def scan_payload(root: Path, limits: ArchiveLimits) -> Iterator[PayloadEntry]:
             yield entry
 
 
-def copy_exact(source: IO[bytes], sink: IO[bytes], expected: int) -> None:
+def iter_exact(source: IO[bytes], expected: int) -> Iterator[bytes]:
     """Bound actual output, check short/overlong streams, and never buffer whole files."""
     remaining = expected
     while remaining:
         chunk = source.read(min(CHUNK_SIZE, remaining))
         if not chunk:
             raise PackageError("Entry is truncated or source changed while reading")
-        sink.write(chunk)
+        yield chunk
         remaining -= len(chunk)
     if source.read(1):
         raise PackageError("Entry exceeds declared size or source changed while reading")
+
+
+def copy_exact(source: IO[bytes], sink: IO[bytes], expected: int) -> None:
+    for chunk in iter_exact(source, expected):
+        sink.write(chunk)
 
 
 class LimitedArchiveFile(io.FileIO):

@@ -1,8 +1,8 @@
 """Project lifecycle use cases; SQLite and file adapters are injected ports."""
 
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from logging import getLogger
 from pathlib import Path
@@ -11,7 +11,9 @@ from uuid import UUID, uuid4
 
 from ovgme_builder.application.packages import PackageService
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
+from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import Project, RevisionConflict
+from ovgme_builder.domain.upload import UploadFile
 
 _log = getLogger(__name__)
 
@@ -34,9 +36,21 @@ class ProjectStorage(Protocol):
     def path(self, payload_id: UUID) -> Path: ...
     def entries(self, payload_id: UUID) -> tuple[PayloadEntry, ...]: ...
     def clone(self, source_id: UUID, destination_id: UUID) -> None: ...
-    def add_file(self, payload_id: UUID, path: str, stream: IO[bytes], size: int) -> None: ...
+    def add_files(
+        self, payload_id: UUID, uploads: Sequence[UploadFile], folders: Sequence[str]
+    ) -> None: ...
+    def rename_entry(self, payload_id: UUID, path: str, new_name: str) -> None: ...
+    def delete_entry(self, payload_id: UUID, path: str) -> None: ...
     def external_output(self, output: Path) -> None: ...
     def recover(self, live_ids: Collection[UUID]) -> None: ...
+
+
+@dataclass(frozen=True)
+class ProjectView:
+    project: Project
+    entries: tuple[PayloadEntry, ...]
+    plan: PackagePlan | None
+    validation_error: str | None
 
 
 class ProjectService:
@@ -87,13 +101,61 @@ class ProjectService:
     def add_file(
         self, project_id: UUID, revision: int, path: str, stream: IO[bytes], size: int
     ) -> Project:
+        return self.add_files(project_id, revision, (UploadFile(path, stream, size),))
+
+    def add_files(
+        self,
+        project_id: UUID,
+        revision: int,
+        uploads: Sequence[UploadFile],
+        folders: Sequence[str] = (),
+    ) -> Project:
+        if not uploads and not folders:
+            raise PackageError("Select at least one file or folder")
+        return self._edit_payload(
+            project_id,
+            revision,
+            lambda payload_id: self._storage.add_files(payload_id, uploads, folders),
+        )
+
+    def create_folder(self, project_id: UUID, revision: int, path: str) -> Project:
+        return self.add_files(project_id, revision, (), (path,))
+
+    def rename_entry(self, project_id: UUID, revision: int, path: str, new_name: str) -> Project:
+        return self._edit_payload(
+            project_id,
+            revision,
+            lambda payload_id: self._storage.rename_entry(payload_id, path, new_name),
+        )
+
+    def delete_entry(self, project_id: UUID, revision: int, path: str) -> Project:
+        return self._edit_payload(
+            project_id, revision, lambda payload_id: self._storage.delete_entry(payload_id, path)
+        )
+
+    def _edit_payload(
+        self, project_id: UUID, revision: int, edit: Callable[[UUID], None]
+    ) -> Project:
         with self._mutation() as records:
             current = _checked(records, project_id, revision)
             updated = _next_revision(current, payload_id=uuid4())
             self._storage.clone(current.payload_id, updated.payload_id)
-            self._storage.add_file(updated.payload_id, path, stream, size)
+            edit(updated.payload_id)
             records.update(updated, revision)
             return updated
+
+    def view(self, project_id: UUID) -> ProjectView:
+        """Read metadata, workspace and validation from one committed snapshot."""
+        with self._repository.transaction() as records:
+            project = records.get(project_id)
+            entries = self._storage.entries(project.payload_id)
+            try:
+                plan = self._packages.preview(
+                    self._storage.path(project.payload_id), project.metadata
+                )
+            except PackageError as error:
+                return ProjectView(project, entries, None, str(error))
+            return ProjectView(project, entries, plan, None)
 
     def entries(self, project_id: UUID) -> tuple[PayloadEntry, ...]:
         with self._repository.transaction() as records:

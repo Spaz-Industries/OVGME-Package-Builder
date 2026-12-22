@@ -1,15 +1,298 @@
-"""HTTP adapter; package business rules belong outside this module."""
+"""Local HTTP adapter; package and project rules remain in application services."""
 
-from flask import Blueprint, Response, jsonify, render_template
+from dataclasses import asdict
+from hmac import compare_digest
+from pathlib import Path
+from secrets import token_urlsafe
+from tempfile import TemporaryDirectory
+from typing import IO, cast
+from uuid import UUID
+
+from flask import (
+    Blueprint,
+    Response,
+    abort,
+    current_app,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
+from flask.typing import ResponseReturnValue
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
+
+from ovgme_builder.application.projects import ProjectService
+from ovgme_builder.domain.limits import ArchiveLimits
+from ovgme_builder.domain.package import VERSION_PATTERN, PackageMetadata, TargetProfile
+from ovgme_builder.domain.paths import PackageError, validate_component
+from ovgme_builder.domain.project import ProjectNotFound, RevisionConflict
+from ovgme_builder.domain.upload import UploadFile
+from ovgme_builder.infrastructure.filesystem import copy_exact
 
 bp = Blueprint("web", __name__)
 
 
+def _projects() -> ProjectService:
+    return cast(ProjectService, current_app.extensions["ovgme_projects"])
+
+
+def _limits() -> ArchiveLimits:
+    return cast(ArchiveLimits, current_app.config["ARCHIVE_LIMITS"])
+
+
+def _csrf_token() -> str:
+    if "csrf_token" not in session:
+        session["csrf_token"] = token_urlsafe(32)
+    return cast(str, session["csrf_token"])
+
+
+@bp.context_processor
+def _template_context() -> dict[str, object]:
+    return {
+        "csrf_token": _csrf_token,
+        "archive_limits": _limits(),
+        "version_pattern": VERSION_PATTERN,
+    }
+
+
+@bp.before_request
+def _local_and_csrf() -> None:
+    if request.remote_addr not in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}:
+        abort(403, "The Phase 3 editor is available only on the local computer.")
+    if request.method == "POST":
+        expected = session.get("csrf_token")
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
+        if (
+            not isinstance(expected, str)
+            or not supplied.isascii()
+            or not compare_digest(expected, supplied)
+        ):
+            abort(403, "Session expired or invalid request token. Reload the page and try again.")
+
+
+@bp.after_app_request
+def _security_headers(response: Response) -> Response:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; "
+        "base-uri 'none'; form-action 'self'"
+    )
+    return response
+
+
+def _error(message: str, status: int) -> ResponseReturnValue:
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(error=message), status
+    return render_template("error.html", message=message, status=status), status
+
+
+@bp.errorhandler(PackageError)
+def _package_error(error: PackageError) -> ResponseReturnValue:
+    if isinstance(error, ProjectNotFound):
+        return _error(str(error), 404)
+    if isinstance(error, RevisionConflict):
+        return _error(str(error), 409)
+    return _error(str(error), 400)
+
+
+@bp.errorhandler(RequestEntityTooLarge)
+def _request_too_large(error: RequestEntityTooLarge) -> ResponseReturnValue:
+    size = request.content_length
+    maximum = request.max_content_length
+    if size is not None and maximum is not None and size > maximum:
+        return _error(
+            f"Upload request exceeds the size limit ({size:,} > {maximum:,} bytes). "
+            "Reduce the package size or select a smaller archive.",
+            413,
+        )
+    return _error(
+        "Upload exceeds a request limit. "
+        f"Maximum form parts: {request.max_form_parts}; "
+        f"maximum text field bytes: {request.max_form_memory_size}; "
+        f"maximum request bytes: {maximum}. Reduce the file count or request size.",
+        413,
+    )
+
+
+@bp.errorhandler(HTTPException)
+def _http_error(error: HTTPException) -> ResponseReturnValue:
+    return _error(error.description or "Request failed.", error.code or 500)
+
+
+@bp.errorhandler(OSError)
+def _storage_error(error: OSError) -> ResponseReturnValue:
+    current_app.logger.warning("Project storage operation failed (%s)", type(error).__name__)
+    return _error("Storage operation failed. Check available disk space and try again.", 500)
+
+
+def _target() -> TargetProfile:
+    try:
+        return TargetProfile(request.form.get("target", ""))
+    except ValueError as error:
+        raise PackageError("Select a destination profile.") from error
+
+
+def _metadata() -> PackageMetadata:
+    metadata = PackageMetadata(
+        name=request.form.get("name", ""),
+        target=_target(),
+        version=request.form.get("version") or None,
+        author=request.form.get("author") or None,
+        description=request.form.get("description") or None,
+    )
+    for value in metadata.metadata_files().values():
+        _limits().check_entry(len(value), len(value), metadata=True)
+    return metadata
+
+
+def _revision() -> int:
+    try:
+        return int(request.form.get("revision", ""))
+    except ValueError as error:
+        raise PackageError("A project revision is required. Reload the editor.") from error
+
+
+def _confirm() -> None:
+    if request.form.get("confirm") != "yes":
+        raise PackageError("Confirm deletion before continuing.")
+
+
+def _stream_size(stream: IO[bytes]) -> int:
+    stream.seek(0, 2)
+    size = stream.tell()
+    stream.seek(0)
+    return size
+
+
+def _editor_redirect(project_id: UUID, message: str) -> Response:
+    flash(message, "success")
+    return cast(Response, redirect(url_for("web.editor", project_id=project_id), code=303))
+
+
 @bp.get("/")
 def home() -> str:
-    return render_template("index.html")
+    return render_template("index.html", projects=_projects().list())
 
 
 @bp.get("/health")
 def health() -> Response:
     return jsonify(status="ok")
+
+
+@bp.post("/projects")
+def create() -> Response:
+    project = _projects().create(_metadata())
+    return _editor_redirect(project.id, "Project created.")
+
+
+@bp.get("/projects/<uuid:project_id>")
+def editor(project_id: UUID) -> str:
+    view = _projects().view(project_id)
+    return render_template(
+        "editor.html",
+        view=view,
+        project=view.project,
+        entries=[asdict(entry) for entry in view.entries],
+        file_count=sum(not entry.directory for entry in view.entries),
+        total_bytes=sum(entry.size for entry in view.entries),
+    )
+
+
+@bp.post("/projects/<uuid:project_id>/metadata")
+def metadata(project_id: UUID) -> Response:
+    _projects().update(project_id, _revision(), _metadata())
+    return _editor_redirect(project_id, "Package properties saved.")
+
+
+@bp.post("/projects/<uuid:project_id>/duplicate")
+def duplicate(project_id: UUID) -> Response:
+    project = _projects().duplicate(project_id, _revision())
+    return _editor_redirect(project.id, "Independent project copy created.")
+
+
+@bp.post("/projects/<uuid:project_id>/delete")
+def delete(project_id: UUID) -> Response:
+    _confirm()
+    _projects().delete(project_id, _revision())
+    flash("Project deleted.", "success")
+    return cast(Response, redirect(url_for("web.home"), code=303))
+
+
+@bp.post("/projects/<uuid:project_id>/files")
+def upload(project_id: UUID) -> Response:
+    files = request.files.getlist("files")
+    paths = request.form.getlist("paths")
+    folders = request.form.getlist("folders")
+    if len(files) != len(paths) or any(not file.filename for file in files):
+        raise PackageError("Every uploaded file must have one relative path.")
+    _limits().check_count(len(files) + len(folders))
+    uploads = tuple(
+        UploadFile(path, file.stream, _stream_size(file.stream))
+        for path, file in zip(paths, files, strict=True)
+    )
+    _projects().add_files(project_id, _revision(), uploads, folders)
+    return jsonify(url=url_for("web.editor", project_id=project_id))
+
+
+@bp.post("/projects/<uuid:project_id>/folders")
+def folder(project_id: UUID) -> Response:
+    _projects().create_folder(project_id, _revision(), request.form.get("path", ""))
+    return _editor_redirect(project_id, "Folder created.")
+
+
+@bp.post("/projects/<uuid:project_id>/rename")
+def rename(project_id: UUID) -> Response:
+    _projects().rename_entry(
+        project_id, _revision(), request.form.get("path", ""), request.form.get("name", "")
+    )
+    return _editor_redirect(project_id, "Item renamed.")
+
+
+@bp.post("/projects/<uuid:project_id>/remove")
+def remove(project_id: UUID) -> Response:
+    _confirm()
+    _projects().delete_entry(project_id, _revision(), request.form.get("path", ""))
+    return _editor_redirect(project_id, "Item deleted.")
+
+
+@bp.post("/import")
+def import_package() -> Response:
+    target = _target()
+    archive = request.files.get("archive")
+    if archive is None or not archive.filename:
+        raise PackageError("Select an OvGME ZIP archive.")
+    validate_component(archive.filename)
+    size = _stream_size(archive.stream)
+    _limits().check_archive(size)
+    with TemporaryDirectory(prefix="ovgme-upload-") as temporary:
+        staged = Path(temporary) / archive.filename
+        with staged.open("xb") as sink:
+            copy_exact(archive.stream, sink, size)
+        project = _projects().import_archive(staged, target)
+    if request.accept_mimetypes.best == "application/json":
+        flash("Package imported as a new project.", "success")
+        return jsonify(url=url_for("web.editor", project_id=project.id))
+    return _editor_redirect(project.id, "Package imported as a new project.")
+
+
+@bp.post("/projects/<uuid:project_id>/export")
+def export(project_id: UUID) -> Response:
+    temporary = TemporaryDirectory(prefix="ovgme-download-")
+    try:
+        path = _projects().export(project_id, _revision(), Path(temporary.name))
+        response = send_file(path, as_attachment=True, download_name=path.name, conditional=False)
+    except BaseException:
+        temporary.cleanup()
+        raise
+    # A normal WSGI ClosingIterator closes the file before deleting its directory.
+    # Keep the iterable streaming; do not materialize the archive in memory.
+    response.direct_passthrough = False
+    response.call_on_close(temporary.cleanup)
+    return response

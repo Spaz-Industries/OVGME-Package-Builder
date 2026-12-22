@@ -1,14 +1,70 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OVGME Package Builder</title>
-</head>
-<body>
-  <main>
+{% extends "base.html" %}
+{% from "forms.html" import token, revision, target_select, metadata_fields, dialog_heading with context %}
+{% block content %}
+<section class="dashboard-heading">
+  <div>
     <h1>OVGME Package Builder</h1>
-    <p>The package engine is ready for testing. Browser-based package editing is not available yet.</p>
-  </main>
-</body>
-</html>
+    <p class="text-body-secondary mb-0">Build and manage DCS World mod packages in your local workspace.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-outline-secondary" data-open-dialog="import-dialog">Import ZIP</button>
+    <button type="button" class="btn btn-primary" data-open-dialog="create-dialog">+ New project</button>
+  </div>
+</section>
+<div class="section-heading"><h2 class="h5 mb-0">Your projects</h2><span class="text-body-secondary small">{{ projects|length }} saved</span></div>
+{% if projects %}
+  <div class="project-grid">
+    {% for project in projects %}
+      <article class="project-card">
+        <div class="d-flex align-items-start gap-3">
+          <span class="package-symbol" aria-hidden="true"><span></span></span>
+          <div class="flex-grow-1 min-width-0">
+            <a class="project-name" href="{{ url_for('web.editor', project_id=project.id) }}">{{ project.metadata.name }}</a>
+            <div class="text-body-secondary small mt-1">{{ 'Saved Games' if project.metadata.target.value == 'saved_games' else 'Installation directory' }}</div>
+          </div>
+          {% if project.metadata.version %}<span class="version-tag">v{{ project.metadata.version }}</span>{% endif %}
+        </div>
+        {% if project.metadata.description %}<p class="project-description">{{ project.metadata.description }}</p>{% else %}<p class="project-description text-body-secondary">No description</p>{% endif %}
+        <div class="project-card-footer">
+          <span class="text-body-secondary small">Updated <time datetime="{{ project.updated_at.isoformat() }}" data-local-date>{{ project.updated_at.strftime('%b %d, %Y') }} UTC</time></span>
+          <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.editor', project_id=project.id) }}">Open project</a>
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <section class="empty-dashboard">
+    <span class="package-symbol package-symbol-large" aria-hidden="true"><span></span></span>
+    <h3>Start your first mod package</h3>
+    <p class="text-body-secondary">Create a project from files and folders, or import an existing OvGME ZIP to edit it.</p>
+    <div class="d-flex justify-content-center flex-wrap gap-2">
+      <button type="button" class="btn btn-primary" data-open-dialog="create-dialog">Create project</button>
+      <button type="button" class="btn btn-outline-secondary" data-open-dialog="import-dialog">Import package</button>
+    </div>
+  </section>
+{% endif %}
+<dialog class="app-dialog" id="create-dialog" aria-labelledby="create-title">
+  <form method="post" action="{{ url_for('web.create') }}">
+    {{ dialog_heading('Create project', 'create-title') }}
+    <div class="dialog-body">
+      {{ token() }}
+      {{ metadata_fields() }}
+    </div>
+    <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Create project</button></div>
+  </form>
+</dialog>
+<dialog class="app-dialog" id="import-dialog" aria-labelledby="import-title">
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('web.import_package') }}" data-import-form data-max-archive-bytes="{{ archive_limits.max_archive_bytes }}">
+    {{ dialog_heading('Import OvGME package', 'import-title') }}
+    <div class="dialog-body">
+      {{ token() }}
+      <div class="mb-3"><label class="form-label" for="archive">OvGME ZIP file</label><input class="form-control" id="archive" name="archive" type="file" accept=".zip,application/zip" required></div>
+      {{ target_select('', 'import-profile') }}
+      <p class="text-body-secondary small mt-3 mb-0">The original archive is not modified. Files are validated before creating the project.</p>
+      <div class="import-progress mt-3" hidden><progress max="100" aria-label="Import progress"></progress><p class="small mt-1 mb-0" role="status"></p><button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-cancel-import>Cancel upload</button></div>
+      <div class="text-danger mt-2" role="alert" data-import-error></div>
+    </div>
+    <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Import package</button></div>
+  </form>
+</dialog>
+{% endblock %}

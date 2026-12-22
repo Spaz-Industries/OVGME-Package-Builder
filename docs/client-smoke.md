@@ -27,8 +27,9 @@ The archives are synthetic; do **not** set OvGME's root to a live DCS directory.
 4. Disable both mods. Run `python scripts/client_smoke.py check-disabled .\ovgme-client-smoke`.
    Confirm original bytes restored and added file removed.
 5. Use OvGME's own Make Mod-Archive function with the fixture source and compare its ZIP structure
-   and metadata encoding to the generated archives. Try absent metadata, versions 1/1.2/1.2.3,
+   and metadata encoding to the generated archives. Try absent metadata, versions 1/1.2/1.2.3/1.0.0.0,
    spaces in names, non-ASCII descriptions and ZIP64 separately in disposable directories.
+   Verify four-component version display separately from repository update detection (legacy comparisons use only three components).
    Document observed support; the current engine intentionally rejects non-ASCII description
    metadata and ZIP64.
 

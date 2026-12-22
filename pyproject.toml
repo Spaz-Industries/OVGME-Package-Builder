@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["Flask>=3.1,<4"]
+dependencies = ["Flask>=3.1,<4", "stream-zip>=0.0.84,<0.1"]
 
 [project.optional-dependencies]
 dev = [
@@ -27,7 +27,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-ovgme_builder = ["templates/*.html"]
+ovgme_builder = ["templates/*.html", "static/*.css", "static/*.js", "static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

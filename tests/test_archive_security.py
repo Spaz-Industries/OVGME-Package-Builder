@@ -9,7 +9,7 @@ from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
-from ovgme_builder.domain.limits import ArchiveLimits
+from ovgme_builder.domain.limits import CLASSIC_ZIP_MAX, ArchiveLimits
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.infrastructure.filesystem import copy_exact
@@ -31,7 +31,14 @@ def reject(path: Path, *, limits: ArchiveLimits | None = None, match: str) -> No
 
 
 @pytest.mark.parametrize(
-    "kwargs", [{"max_ratio": 0}, {"max_archive_bytes": 2_000_000_001}, {"max_entries": 65_535}]
+    "kwargs",
+    [
+        {"max_ratio": 0},
+        {"max_archive_bytes": CLASSIC_ZIP_MAX + 1},
+        {"max_file_bytes": CLASSIC_ZIP_MAX + 1},
+        {"max_total_bytes": CLASSIC_ZIP_MAX + 1},
+        {"max_entries": 65_535},
+    ],
 )
 def test_invalid_limits(kwargs: dict[str, Any]) -> None:
     with pytest.raises(PackageError):

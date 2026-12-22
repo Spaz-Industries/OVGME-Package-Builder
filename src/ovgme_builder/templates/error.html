@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Request could not be completed · OVGME Package Builder{% endblock %}
+{% block content %}
+<section class="error-card">
+  <h1 class="h3">Request could not be completed</h1>
+  <p role="alert">{{ message }}</p>
+  {% if status == 409 %}<p class="text-body-secondary">Your previous changes are safe. Reopen the project to load the latest revision.</p>{% endif %}
+  {% if status != 404 and request.view_args and request.view_args.get('project_id') %}
+    <a class="btn btn-primary" href="{{ url_for('web.editor', project_id=request.view_args['project_id']) }}">Return to editor</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('web.home') }}">All projects</a>
+  {% else %}
+    <a class="btn btn-primary" href="{{ url_for('web.home') }}">Return to projects</a>
+  {% endif %}
+</section>
+{% endblock %}
