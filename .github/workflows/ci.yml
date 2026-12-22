@@ -33,18 +33,33 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            shell: bash
             labels: ${{ vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]' }}
           - os: windows-latest
+            shell: powershell
             labels: ${{ vars.WINDOWS_RUNNER || '["self-hosted","Windows","X64"]' }}
+    defaults:
+      run:
+        # Windows services may not have Git Bash or PowerShell 7 on their PATH.
+        shell: ${{ matrix.shell }}
     env:
       PIP_NO_CACHE_DIR: '1'
+      # Process-scoped policy for Windows PowerShell and setup-python child scripts.
+      # This does not change the execution policy on the runner machine.
+      PSExecutionPolicyPreference: RemoteSigned
     steps:
-      - name: Select repository object format
-        shell: bash
+      - name: Select repository object format (Linux)
+        if: runner.os == 'Linux'
         run: |
           if [ "${#GITHUB_SHA}" -eq 64 ]; then
             echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
           fi
+      - name: Select repository object format (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if ($env:GITHUB_SHA.Length -eq 64) {
+            'GIT_DEFAULT_HASH=sha256' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
       - uses: actions/checkout@v4
         with:
           # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
@@ -54,14 +69,14 @@ jobs:
         with:
           python-version: '3.12'
       - name: Create isolated Python environment
-        shell: bash
+        run: python -m venv --clear .venv
+      - name: Select isolated Python environment (Linux)
+        if: runner.os == 'Linux'
+        run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Select isolated Python environment (Windows)
+        if: runner.os == 'Windows'
         run: |
-          python -m venv --clear .venv
-          if [ "$RUNNER_OS" = 'Windows' ]; then
-            cygpath -w "$PWD/.venv/Scripts" >> "$GITHUB_PATH"
-          else
-            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-          fi
+          (Resolve-Path -LiteralPath '.venv\Scripts').Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: python -m pip install -e '.[dev]'
       - run: python -m ruff check .
       - run: python -m ruff format --check .
@@ -77,21 +92,28 @@ jobs:
             coverage.json
             coverage.xml
           if-no-files-found: warn
-      - name: Clean isolated Python environment
-        if: always()
-        shell: bash
+      - name: Clean isolated Python environment (Linux)
+        if: always() && runner.os == 'Linux'
         run: rm -rf -- .venv
+      - name: Clean isolated Python environment (Windows)
+        if: always() && runner.os == 'Windows'
+        run: |
+          if (Test-Path -LiteralPath '.venv') {
+            Remove-Item -LiteralPath '.venv' -Recurse -Force
+          }
   browser-smoke:
     name: Windows Chromium smoke
     timeout-minutes: 30
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
     steps:
-      - name: Select repository object format
-        shell: bash
+      - name: Select repository object format (Windows)
         run: |
-          if [ "${#GITHUB_SHA}" -eq 64 ]; then
-            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
-          fi
+          if ($env:GITHUB_SHA.Length -eq 64) {
+            'GIT_DEFAULT_HASH=sha256' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
       - uses: actions/checkout@v4
         with:
           # Fetch advertised refs; checkout v4 does not recognize 64-character IDs as SHAs.
