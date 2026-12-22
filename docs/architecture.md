@@ -57,9 +57,11 @@ Tests first (red-green-refactor). Use pytest including integration tests; covera
 
 ## ADR-005 — Phase 1 archive boundaries
 
-Use a single typed manifest for preview and archive writing; the importer validates the exact
-archive stem and its corresponding container before deriving the payload manifest. ZIP metadata
-is ASCII, author is rendered as human-readable README text, and missing versions are supported.
+Use a single typed manifest for preview and archive writing; the importer validates the ZIP
+stem and the sole internal container independently. A safe renamed download uses the container
+name for rebuilding; ambiguous roots remain rejected. ZIP metadata is ASCII, author is rendered
+as human-readable README text, and missing or descriptive version labels are supported.
+ASCII version labels in BOM-marked Windows text files are normalized for export.
 No native author or target-profile field is assumed.
 
 Default to stored compression (deflate is explicitly available). For classic ZIP interoperability,

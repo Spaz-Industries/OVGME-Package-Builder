@@ -15,7 +15,7 @@
 
 1. Domain tests for valid/invalid Windows-compatible stems, ASCII version parsing and relative paths, all destination presets, repeated/case collisions, file-directory conflicts.
 2. ZIP writer tests using tiny generated fixture files; archive names, roots, compression, metadata placement, bytes, deterministic ordering and failure cleanup. No proprietary application or game assets committed.
-3. ZIP reader tests for valid legacy metadata, implicit directories, wrong stem, missing/invalid version, traversal/links/device names/collisions, corruption and streaming quotas. Validate before commit to storage.
+3. ZIP reader tests for valid legacy metadata, implicit directories, safe renamed containers, ambiguous roots, descriptive/missing/unsafe version text, traversal/links/device names/collisions, corruption and streaming quotas. Validate before commit to storage.
 4. Integration tests for import/export round-trip; actual OvGME client smoke in a disposable Windows directory with enable/disable. Record evidence and known incompatibilities.
 
 ## Phase 2 test-first strategy

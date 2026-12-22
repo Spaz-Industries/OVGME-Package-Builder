@@ -4,6 +4,7 @@ import io
 import stat
 import struct
 import zlib
+from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -132,16 +133,24 @@ def _check_info(info: ZipInfo, limits: ArchiveLimits) -> bool:
     return _entry_type(info)
 
 
-def _read_metadata(archive: ZipFile, info: ZipInfo, limits: ArchiveLimits) -> str:
+def _read_metadata(archive: ZipFile, info: ZipInfo, limits: ArchiveLimits, kind: str) -> str:
     _check_entry_limits(info, limits, metadata=True)
     output = io.BytesIO()
     with archive.open(info) as source:
         copy_exact(source, output, info.file_size)
+    data = output.getvalue()
+    encoding = "ascii"
+    if kind == VERSION_FILE:
+        # Common Windows text-editor BOMs. The decoded label is still validated as ASCII.
+        if data.startswith(BOM_UTF8):
+            encoding = "utf-8-sig"
+        elif data.startswith((BOM_UTF16_LE, BOM_UTF16_BE)):
+            encoding = "utf-16"
     try:
-        return output.getvalue().decode("ascii")
+        return data.decode(encoding)
     except UnicodeError as error:
         raise PackageError(
-            f"Unsupported metadata encoding: {info.filename!r}; expected ASCII"
+            f"Unsupported metadata encoding: {info.filename!r}; expected {encoding}"
         ) from error
 
 
@@ -151,23 +160,32 @@ class InspectedArchive:
     payload: tuple[tuple[PayloadEntry, ZipInfo], ...]
 
 
-def _metadata_kind(path: str, stem: str) -> str:
+def _metadata_kind(path: str, stem: str, root: str) -> str:
     key = path.casefold()
     if key == VERSION_FILE.casefold():
         return VERSION_FILE
-    if key in {README_FILE.casefold(), DESCRIPTION_FILE.casefold(), f"{stem}.txt".casefold()}:
+    if key in {
+        README_FILE.casefold(),
+        DESCRIPTION_FILE.casefold(),
+        f"{stem}.txt".casefold(),
+        f"{root}.txt".casefold(),
+    }:
         return README_FILE
     raise PackageError(f"Unrecognized root entry or incorrect mod root: {path!r}")
 
 
-def inspect_archive(
-    archive: ZipFile, stem: str, target: TargetProfile, limits: ArchiveLimits
-) -> InspectedArchive:
-    # Validate archive stem and destination even for an empty or malformed archive.
-    PackageMetadata(stem, target)
+@dataclass(frozen=True)
+class _Member:
+    path: str
+    directory: bool
+    info: ZipInfo
+
+
+def _validated_members(archive: ZipFile, limits: ArchiveLimits) -> tuple[str, list[_Member]]:
+    """Validate the complete manifest before choosing its sole top-level directory."""
     index = PathIndex(limits.max_entries)
-    payload: list[tuple[PayloadEntry, ZipInfo]] = []
-    values: dict[str, str] = {}
+    members: list[_Member] = []
+    roots: set[str] = set()
     total = 0
     for info in archive.infolist():
         directory = _check_info(info, limits)
@@ -178,26 +196,37 @@ def inspect_archive(
         if directory:
             with archive.open(info) as stream:
                 copy_exact(stream, io.BytesIO(), 0)
-        if path == stem and directory:
+        if directory or "/" in path:
+            roots.add(path.split("/", 1)[0])
+        members.append(_Member(path, directory, info))
+    if len(roots) != 1:
+        raise PackageError("Archive must contain exactly one installable root folder.")
+    return next(iter(roots)), members
+
+
+def inspect_archive(
+    archive: ZipFile, stem: str, target: TargetProfile, limits: ArchiveLimits
+) -> InspectedArchive:
+    # Filename validation still applies, even if the container was renamed on disk.
+    PackageMetadata(stem, target)
+    root, members = _validated_members(archive, limits)
+    PackageMetadata(root, target)
+    payload: list[tuple[PayloadEntry, ZipInfo]] = []
+    values: dict[str, str] = {}
+    for member in members:
+        path, directory, info = member.path, member.directory, member.info
+        if path == root and directory:
             continue
-        if path.startswith(f"{stem}/"):
-            entry = PayloadEntry(path[len(stem) + 1 :], directory, info.file_size)
+        if path.startswith(f"{root}/"):
+            entry = PayloadEntry(path[len(root) + 1 :], directory, info.file_size)
             payload.append((entry, info))
             continue
-        if directory or "/" in path or path == stem:
-            raise PackageError(f"Archive must contain exactly the root folder {stem!r}: {path!r}")
-        kind = _metadata_kind(path, stem)
+        kind = _metadata_kind(path, stem, root)
         if kind in values:
             raise PackageError(f"Ambiguous root metadata: {info.filename!r}")
-        values[kind] = _read_metadata(archive, info, limits)
+        values[kind] = _read_metadata(archive, info, limits, kind)
 
-    version = values.get(VERSION_FILE)
-    metadata = PackageMetadata(
-        stem,
-        target,
-        version.rstrip("\r\n") if version is not None else None,
-        values.get(README_FILE),
-    )
+    metadata = PackageMetadata(root, target, values.get(VERSION_FILE), values.get(README_FILE))
     plan = PackagePlan(metadata, tuple(entry for entry, _ in payload))
     # Actual archive entry count already checked; regenerated manifests may add an explicit root.
     return InspectedArchive(plan, tuple(payload))

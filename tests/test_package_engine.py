@@ -110,8 +110,8 @@ def test_accepts_unversioned_import(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "entries",
     [
-        [("Wrong/a", b"a")],
-        [("demo/a", b"a")],
+        [("Wrong/a", b"a"), ("Demo/a", b"b")],
+        [("Demo/a", b"a"), ("demo/b", b"b")],
         [("Demo/../outside", b"a")],
         [("Demo/a", b"a"), ("Demo/A", b"b")],
         [("Demo/Mods/a", b"a"), ("Demo/mods/b", b"b")],
@@ -121,8 +121,8 @@ def test_accepts_unversioned_import(tmp_path: Path) -> None:
         [("/Demo/a", b"a")],
         [("Demo/a", b"a"), ("unexpected.txt", b"x")],
         [("Demo/a", b"a"), ("README.txt", b"x"), ("description.txt", b"y")],
-        [("Demo/a", b"a"), ("VERSION.txt", b"v1")],
-        [("Demo/a", b"a"), ("VERSION.txt", b"1.2.3.4.5")],
+        [("Demo/a", b"a"), ("VERSION.txt", b"v1\x00")],
+        [("Demo/a", b"a"), ("VERSION.txt", b"\xff")],
         [("Demo/a", b"a"), ("README.txt", b"\xff")],
         [("Demo/", b"")],
         [("Demo", b"a")],
@@ -261,3 +261,82 @@ def test_writer_rejects_same_size_changed_payload(
         )
     assert not (tmp_path / "Demo.zip").exists()
     assert not list(tmp_path.glob(".ovgme-build-*"))
+
+
+@pytest.mark.parametrize(
+    ("filename", "root", "version", "expected"),
+    [
+        ("f-22a.zip", "f-22a", b" v1.0 Beta \r\n", "v1.0 Beta"),
+        (
+            "F-8E Crusader-1.1.1-DCS-2.9.34-Hotfix.zip",
+            "F-8E Crusader",
+            b"1.1.1-DCS-2.9.34-Hotfix",
+            "1.1.1-DCS-2.9.34-Hotfix",
+        ),
+        ("F111C-20260219T080458Z-1-001.zip", "F111C", b"1.0.0.0", "1.0.0.0"),
+        ("Demo.zip", "demo", b"\xef\xbb\xbfv2.5\r\n", "v2.5"),
+        ("Renamed.zip", "Original", "v2.5\r\nHotfix".encode("utf-16"), "v2.5\nHotfix"),
+        ("Unversioned.zip", "Unversioned", b" \t\n", None),
+    ],
+)
+def test_legacy_version_and_renamed_container_roundtrip(
+    tmp_path: Path, filename: str, root: str, version: bytes, expected: str | None
+) -> None:
+    source = synthetic_zip(
+        tmp_path / filename,
+        [
+            ("VERSION.txt", version),
+            (root + ".txt", b"Legacy description"),
+            (root + "/UnitPayloads/test.lua", b"data"),
+        ],
+    )
+    before = source.read_bytes()
+    engine = ZipPackageEngine()
+    destination = tmp_path / "imported"
+    imported = engine.import_archive(source, TargetProfile.GENERIC, destination)
+    assert imported.metadata.name == root
+    assert imported.metadata.version == expected
+    assert imported.metadata.description == "Legacy description"
+    assert (destination / "UnitPayloads/test.lua").read_bytes() == b"data"
+    assert not (destination / "VERSION.txt").exists()
+    output = tmp_path / "output"
+    output.mkdir()
+    rebuilt = engine.export(destination, imported.metadata, output)
+    assert rebuilt.name == root + ".zip"
+    with ZipFile(rebuilt) as archive:
+        assert archive.read(root + "/UnitPayloads/test.lua") == b"data"
+        if expected is None:
+            assert "VERSION.txt" not in archive.namelist()
+        else:
+            assert archive.read("VERSION.txt") == expected.encode("ascii")
+    assert source.read_bytes() == before
+
+
+def test_renamed_zip_stem_description_alias(tmp_path: Path) -> None:
+    path = synthetic_zip(
+        tmp_path / "Renamed.zip", [("Renamed.txt", b"Notes"), ("Actual/entry", b"x")]
+    )
+    plan = ZipPackageEngine().import_archive(path, TargetProfile.GENERIC, tmp_path / "out")
+    assert plan.metadata.name == "Actual"
+    assert plan.metadata.description == "Notes"
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [("Actual/file", b"x"), ("Other/", b"")],
+        [("Actual/file", b"x"), ("Renamed.txt", b"one"), ("Actual.txt", b"two")],
+        [("Actual/file", b"x"), ("unrecognized.bin", b"unsafe extra")],
+        [("Actual/file", b"x"), ("actual/file2", b"y")],
+        [("Actual/../bad", b"x")],
+        [("README.txt/file", b"x")],
+        [("Actual", b"x"), ("Actual/file", b"y")],
+    ],
+)
+def test_renamed_archive_does_not_allow_ambiguous_or_unsafe_layouts(
+    tmp_path: Path, entries: list[tuple[str | ZipInfo, bytes]]
+) -> None:
+    source = synthetic_zip(tmp_path / "Renamed.zip", entries)
+    with pytest.raises(PackageError):
+        ZipPackageEngine().import_archive(source, TargetProfile.GENERIC, tmp_path / "out")
+    assert not (tmp_path / "out").exists()

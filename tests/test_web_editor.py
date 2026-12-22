@@ -91,16 +91,18 @@ def test_project_editor_and_batch_api(client: FlaskClient) -> None:
 
 
 @pytest.mark.parametrize("async_request", [False, True])
-def test_package_import(client: FlaskClient, async_request: bool) -> None:
+@pytest.mark.parametrize("renamed", [False, True])
+def test_package_import(client: FlaskClient, async_request: bool, renamed: bool) -> None:
     csrf = token(client)
     source = BytesIO()
     with ZipFile(source, "w") as archive:
         archive.writestr("Imported/Mods/a.txt", b"payload")
-        archive.writestr("VERSION.TXT", "1.0.0.0")
+        archive.writestr("VERSION.TXT", "v1.0.0.0 Hotfix" if renamed else "1.0.0.0")
     source.seek(0)
+    filename = "Imported-download.zip" if renamed else "Imported.zip"
     response = client.post(
         "/import",
-        data={"archive": (source, "Imported.zip"), "target": "installation", "csrf_token": csrf},
+        data={"archive": (source, filename), "target": "installation", "csrf_token": csrf},
         headers={"Accept": "application/json"} if async_request else {},
     )
     if async_request:
@@ -112,14 +114,18 @@ def test_package_import(client: FlaskClient, async_request: bool) -> None:
     assert location
     editor = client.get(location)
     assert b"Imported/Mods/a.txt" in editor.data
-    assert b'value="1.0.0.0"' in editor.data
-    assert b'pattern="[0-9]+(?:\\.[0-9]+){0,3}"' in editor.data
+    expected_version = b"v1.0.0.0 Hotfix" if renamed else b"1.0.0.0"
+    assert expected_version + b"</textarea>" in editor.data
+    assert b"Version label; numeric or descriptive ASCII text" in editor.data
+    if renamed:
+        assert b"Imported using the internal mod folder: Imported." in editor.data
+    updated_version = "v1.0.0.1 Hotfix\nRelease notes" if renamed else "1.0.0.1"
     updated = client.post(
         location + "/metadata",
         data={
             "revision": "1",
             "name": "Imported",
-            "version": "1.0.0.1",
+            "version": updated_version,
             "target": "installation",
             "csrf_token": csrf,
         },
@@ -130,7 +136,7 @@ def test_package_import(client: FlaskClient, async_request: bool) -> None:
     )
     assert downloaded.status_code == 200
     with ZipFile(BytesIO(downloaded.data)) as rebuilt:
-        assert rebuilt.read("VERSION.txt") == b"1.0.0.1"
+        assert rebuilt.read("VERSION.txt") == updated_version.encode("ascii")
         assert rebuilt.read("Imported/Mods/a.txt") == b"payload"
 
 

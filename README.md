@@ -85,7 +85,13 @@ for exported ZIPs. Keep separate projects for separate roots.
   links and protected workspace/deployment folders. Select one or more top-level ZIPs,
   choose destination settings and import. Each archive
   is independently validated, original ZIPs remain unchanged, and failed imports are
-  reported individually. **Help → About** displays the installed application version.
+  reported individually. For renamed downloads with exactly one internal mod folder, the
+  importer uses that folder as the project name, reports the mismatch, and rebuilds a ZIP
+  whose filename matches the folder. Descriptive ASCII version labels and extra numeric
+  components are accepted; blank versions are optional, and BOM-marked ASCII version text
+  is normalized. Other unsafe ZIP entries and ambiguous multiple roots remain rejected.
+  Check the imported payload preview and destination before deploying.
+  **Help → About** displays the installed application version.
 - Direct filesystem deployment and library browsing are local-only features. Do not
   expose the development server or run it with elevated privileges.
 

@@ -23,7 +23,7 @@
             <a class="project-name" href="{{ url_for('web.editor', project_id=project.id) }}">{{ project.metadata.name }}</a>
             <div class="text-body-secondary small mt-1 destination-label">{{ project.destination_label }}</div>
           </div>
-          {% if project.metadata.version %}<span class="version-tag">v{{ project.metadata.version }}</span>{% endif %}
+          {% if project.metadata.version %}<span class="version-tag" title="Version: {{ project.metadata.version }}">{{ project.metadata.version }}</span>{% endif %}
         </div>
         {% if project.metadata.description %}<p class="project-description">{{ project.metadata.description }}</p>{% else %}<p class="project-description text-body-secondary">No description</p>{% endif %}
         <div class="deployment-status">
@@ -32,7 +32,7 @@
               <span class="badge text-bg-success">Deployed</span>
               {% if deployment.revision != project.revision %}<span class="badge text-bg-warning">Project changed</span>{% endif %}
             {% else %}<span class="badge text-bg-warning">Recovery required</span>{% endif %}
-            <span class="text-body-secondary small">Revision {{ deployment.revision }}{% if deployment.version %} · v{{ deployment.version }}{% endif %}</span>
+            <span class="text-body-secondary small">Revision {{ deployment.revision }}{% if deployment.version %} · Version {{ deployment.version }}{% endif %}</span>
             <div class="text-body-secondary small destination-label">{{ deployment.root }}</div>
           {% else %}
             <span class="badge text-bg-secondary">Not deployed</span>

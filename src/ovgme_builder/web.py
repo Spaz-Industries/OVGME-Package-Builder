@@ -31,7 +31,7 @@ from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
-from ovgme_builder.domain.package import VERSION_PATTERN, PackageMetadata, TargetProfile
+from ovgme_builder.domain.package import PackageMetadata, TargetProfile
 from ovgme_builder.domain.paths import PackageError, validate_component
 from ovgme_builder.domain.project import (
     DESTINATION_NAME_LIMIT,
@@ -77,7 +77,6 @@ def _template_context() -> dict[str, object]:
     return {
         "csrf_token": _csrf_token,
         "archive_limits": _limits(),
-        "version_pattern": VERSION_PATTERN,
         "target_profiles": tuple(TargetProfile),
         "default_target": TargetProfile.GENERIC.value,
         "destination_name_limit": DESTINATION_NAME_LIMIT,
@@ -272,7 +271,10 @@ def legacy_import() -> str:
     for name in names:
         try:
             project = _legacy().import_one(name, target, destination, expected_directory=expected)
-            results.append(("success", f"Imported {project.metadata.name}."))
+            message = f"Imported {project.metadata.name}."
+            if Path(name).stem != project.metadata.name:
+                message += f" Used internal mod folder rather than ZIP filename ({name})."
+            results.append(("success", message))
         except (PackageError, OSError) as error:
             results.append(("danger", f"Could not import {name}: {error}"))
     return _legacy_page(results)
@@ -413,6 +415,12 @@ def import_package() -> Response:
         with staged.open("xb") as sink:
             copy_exact(archive.stream, sink, size)
         project = _projects().import_archive(staged, target, destination=destination)
+    if Path(archive.filename).stem != project.metadata.name:
+        flash(
+            f"Imported using the internal mod folder: {project.metadata.name}. "
+            "Rebuilt ZIPs will use this name.",
+            "info",
+        )
     if request.accept_mimetypes.best == "application/json":
         flash("Package imported as a new project.", "success")
         return jsonify(url=url_for("web.editor", project_id=project.id))

@@ -206,9 +206,10 @@ def test_legacy_library_menu_and_local_deployment(
             assert proceed.wait(15)
 
     monkeypatch.setattr(deployment_files, "_replace", pause_copy)
-    with ZipFile(library / "Sample.zip", "w") as archive:
+    with ZipFile(library / "Sample-download.zip", "w") as archive:
         archive.writestr("Sample/config.txt", b"mod")
         archive.writestr("Sample/new.txt", b"new")
+        archive.writestr("VERSION.txt", b"v1.0 Hotfix")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
@@ -234,9 +235,9 @@ def test_legacy_library_menu_and_local_deployment(
             expect(page.get_by_label("Archive directory", exact=True)).to_have_value(
                 str(library.resolve())
             )
-            expect(page.get_by_label("Sample.zip")).to_have_count(0)
+            expect(page.get_by_label("Sample-download.zip")).to_have_count(0)
             page.get_by_role("button", name="Save directory").click()
-            expect(page.get_by_label("Sample.zip")).to_be_visible()
+            expect(page.get_by_label("Sample-download.zip")).to_be_visible()
             page.get_by_role("button", name="Browse…").click()
             expect(picker.locator("#folder-current")).to_have_text(str(library.resolve()))
             picker.get_by_role("button", name="Up").click()
@@ -245,13 +246,15 @@ def test_legacy_library_menu_and_local_deployment(
             expect(page.get_by_label("Archive directory", exact=True)).to_have_value(
                 str(library.resolve())
             )
-            page.get_by_label("Sample.zip").check()
+            page.get_by_label("Sample-download.zip").check()
             page.get_by_label("Base directory (optional)").fill(str(destination))
             page.get_by_role("button", name="Import selected packages").click()
-            expect(page.get_by_text("Imported Sample.")).to_be_visible()
+            expect(page.get_by_text("Imported Sample.", exact=False)).to_be_visible()
+            expect(page.get_by_text("Used internal mod folder", exact=False)).to_be_visible()
             page.get_by_role("link", name="View projects").click()
             card = page.locator(".project-card").filter(has_text="Sample")
             expect(card.get_by_text("Not deployed")).to_be_visible()
+            expect(card.get_by_text("v1.0 Hotfix", exact=True)).to_be_visible()
             card.get_by_role("button", name="Deploy").click()
             dialog = page.get_by_role("dialog", name="Deploy mod")
             expect(dialog.get_by_text(str(destination))).to_be_visible()

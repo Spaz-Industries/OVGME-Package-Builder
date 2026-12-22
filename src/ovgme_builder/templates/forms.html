@@ -30,7 +30,7 @@
 <div class="row g-2 mb-3">
   <div class="col-5">
     <label class="form-label" for="{{ prefix }}-version">Version</label>
-    <input class="form-control" id="{{ prefix }}-version" name="version" value="{{ metadata.version or '' if metadata else '' }}" placeholder="1.0.0.0" pattern="{{ version_pattern }}" title="One to four dot-separated numeric components">
+    <textarea class="form-control" id="{{ prefix }}-version" name="version" rows="1" placeholder="1.0.0.0" title="Version label; numeric or descriptive ASCII text">{{ metadata.version or '' if metadata else '' }}</textarea>
   </div>
   <div class="col-7">
     <label class="form-label" for="{{ prefix }}-author">Author</label>

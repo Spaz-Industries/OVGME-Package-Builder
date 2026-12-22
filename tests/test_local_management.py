@@ -491,3 +491,39 @@ def test_legacy_import_highly_compressed_archive(workspace: Workspace) -> None:
     exported = projects.export(project.id, project.revision, output)
     with ZipFile(exported) as archive:
         assert archive.read("Synthetic/Textures/highly-compressible.bin") == content
+
+
+def test_legacy_batch_import_renamed_and_descriptive_versions(workspace: Workspace) -> None:
+    private, root, projects, _, library = workspace
+    cases = [
+        ("f-22a.zip", "f-22a", "v1.0 Beta"),
+        ("F-8E Crusader-1.1.1-DCS-2.9.34-Hotfix.zip", "F-8E Crusader", "1.1.1-DCS-2.9.34-Hotfix"),
+        ("F111C-20260219T080458Z-1-001.zip", "F111C", "1.2.3.4.5"),
+    ]
+    originals = {}
+    for filename, mod, version in cases:
+        path = root / filename
+        with ZipFile(path, "w") as archive:
+            archive.writestr(f"{mod}/UnitPayloads/test.lua", b"synthetic")
+            archive.writestr("VERSION.txt", version)
+        originals[path] = path.read_bytes()
+    library.configure(str(root))
+    client = create_app({"PROJECT_DATA_ROOT": private, "TESTING": True}).test_client()
+    response = client.post(
+        "/legacy/import",
+        data={
+            "csrf_token": csrf(client),
+            "archives": [filename for filename, _, _ in cases],
+            "library_root": str(root.resolve()),
+            "target": "generic",
+        },
+    )
+    assert response.status_code == 200
+    assert b"Could not import" not in response.data
+    assert b"Used internal mod folder rather than ZIP filename" in response.data
+    assert {p.metadata.name: p.metadata.version for p in projects.list()} == {
+        mod: version for _, mod, version in cases
+    }
+    for project in projects.list():
+        assert projects.entries(project.id)[-1].path == "UnitPayloads/test.lua"
+    assert all(path.read_bytes() == original for path, original in originals.items())
