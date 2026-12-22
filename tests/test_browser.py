@@ -190,6 +190,7 @@ def test_legacy_library_menu_and_local_deployment(
     original = destination / "config.txt"
     original.write_bytes(b"original")
     paused, proceed = Event(), Event()
+    removal_paused, removal_proceed = Event(), Event()
     replace = deployment_files._replace
 
     def pause_copy(
@@ -201,9 +202,13 @@ def test_legacy_library_menu_and_local_deployment(
         expected_size: int | None = None,
     ) -> None:
         replace(source, root, relative, expected, progress, expected_size)
-        if progress is not NO_PROGRESS and relative == "config.txt" and not paused.is_set():
-            paused.set()
-            assert proceed.wait(15)
+        if progress is not NO_PROGRESS and relative == "config.txt":
+            if source.parent.name == "new" and not paused.is_set():
+                paused.set()
+                assert proceed.wait(15)
+            elif source.parent.name == "original" and not removal_paused.is_set():
+                removal_paused.set()
+                assert removal_proceed.wait(15)
 
     monkeypatch.setattr(deployment_files, "_replace", pause_copy)
     with ZipFile(library / "Sample-download.zip", "w") as archive:
@@ -261,8 +266,8 @@ def test_legacy_library_menu_and_local_deployment(
             dialog.get_by_role("button", name="Deploy").click()
             progress_dialog = page.get_by_role("dialog", name="Deployment progress")
             expect(progress_dialog).to_be_visible()
-            expect(card.locator("[data-deploy-trigger]")).to_be_disabled()
-            expect(card.locator("[data-deploy-trigger]")).to_have_class("btn btn-sm btn-secondary")
+            expect(card.locator("[data-mod-trigger]")).to_be_disabled()
+            expect(card.locator("[data-mod-trigger]")).to_have_class("btn btn-sm btn-secondary")
             expect(progress_dialog.get_by_text("Copying files to destination")).to_be_visible()
             expect(progress_dialog.get_by_text("3 B / 6 B (50%)")).to_be_visible()
             expect(progress_dialog.get_by_text("config.txt")).to_be_visible()
@@ -290,9 +295,29 @@ def test_legacy_library_menu_and_local_deployment(
             assert original.read_bytes() == b"mod"
             assert (destination / "new.txt").read_bytes() == b"new"
             card.get_by_role("button", name="Remove").click()
-            page.get_by_role("dialog", name="Remove mod").get_by_role(
-                "button", name="Remove"
-            ).click()
+            remove_dialog = page.get_by_role("dialog", name="Remove mod")
+            remove_dialog.get_by_role("button", name="Remove").click()
+            removal = page.get_by_role("dialog", name="Removal progress")
+            expect(removal).to_be_visible()
+            expect(card.locator("[data-mod-trigger]")).to_be_disabled()
+            expect(card.locator("[data-mod-trigger]")).to_have_class("btn btn-sm btn-secondary")
+            expect(card.locator("[data-mod-trigger]")).to_have_text("Removing…")
+            expect(removal.get_by_text("Restoring original files")).to_be_visible()
+            expect(removal.get_by_text("8 B / 8 B (100%)")).to_be_visible()
+            assert original.read_bytes() == b"original"
+            page.reload()
+            expect(removal.get_by_text("8 B / 8 B (100%)")).to_be_visible()
+            removal.get_by_role("button", name="Cancel").click()
+            expect(removal.get_by_text("Cancellation requested", exact=False)).to_be_visible()
+            removal_proceed.set()
+            expect(removal.get_by_text("Removal cancelled", exact=True)).to_be_visible()
+            expect(removal.get_by_text("Previous file state restored", exact=False)).to_be_visible()
+            removal.get_by_role("link", name="Back to projects").click()
+            expect(card.get_by_text("Deployed", exact=True)).to_be_visible()
+            assert original.read_bytes() == b"mod"
+            assert (destination / "new.txt").read_bytes() == b"new"
+            card.get_by_role("button", name="Remove").click()
+            remove_dialog.get_by_role("button", name="Remove").click()
             expect(card.get_by_text("Not deployed")).to_be_visible()
             assert original.read_bytes() == b"original"
             assert not (destination / "new.txt").exists()
@@ -300,4 +325,5 @@ def test_legacy_library_menu_and_local_deployment(
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         finally:
             proceed.set()
+            removal_proceed.set()
             browser.close()

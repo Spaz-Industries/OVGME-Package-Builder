@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Deployment in progress</h1>
-<p class="text-body-secondary">A deployment is running. Monitor its progress or request cancellation.</p>
+<h1>{{ active_job.operation.label }} in progress</h1>
+<p class="text-body-secondary">A mod operation is running. Monitor its progress or request cancellation.</p>
 {% include "deployment_progress.html" %}
 {% endblock %}

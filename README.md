@@ -62,7 +62,7 @@ for exported ZIPs. Keep separate projects for separate roots.
   If restoration is blocked, the dashboard exposes the existing recovery journal.
   Cancellation is disabled during finalization and rollback; it is not an immediate
   browser upload abort. Reload Projects to reconnect while the same local Flask
-  process is running. Progress is held in memory; the SQLite deployment journal and
+  process is running. Both Deploy and Remove share a single interactive job slot. Progress is held in memory; the SQLite deployment journal and
   backups survive interruption, not the progress dialog.
 - The dashboard tracks the deployed revision, version, root and state in SQLite.
   Editing or duplicating a project does not modify the installed snapshot. Remove the
@@ -70,7 +70,16 @@ for exported ZIPs. Keep separate projects for separate roots.
 - **Remove** restores backed-up originals and removes only files installed by this
   project, plus its empty created directories. Existing directories and foreign files
   are not recursively deleted. Other projects can share a root when their files do not
-  overlap; nested roots are rejected. Shared empty directories may remain.
+  overlap; nested roots are rejected. Shared empty directories may remain. After
+  confirmation, Remove uses the same disabled control and background dialog as Deploy.
+  It reports copied backup bytes and the number of new files/folders processed, including
+  delete-only mods. Cancel undoes only changes made during this removal attempt using the
+  immutable deployed snapshot, recreating removed folders and reinstalling replaced/deleted
+  mod files. A cancelled recovery attempt returns to its previous recovery state rather
+  than reinstalling files restored by earlier attempts. If the cancellation rollback is
+  blocked, the journal and backups are retained for retry. As with Deploy, cancellation is
+  disabled during rollback/finalization; the original backups are released only after
+  successful removal and journal commit.
 - A modified installed file or damaged backup blocks restoration. Do not use another
   mod manager or edit the target while deploying or removing. For a failed or interrupted
   operation, the dashboard retains its recovery journal and backups; use Remove to

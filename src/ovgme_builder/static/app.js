@@ -496,7 +496,7 @@ function initLegacyFolderPicker() {
 
 initLegacyFolderPicker();
 
-/* Deployment jobs report actual bytes; cancellation is acknowledged by the server. */
+/* Deployment and removal share the same progress and cancellation workflow. */
 function initDeploymentProgress() {
   const dialog = byId("deployment-progress");
   if (!dialog) return;
@@ -511,6 +511,18 @@ function initDeploymentProgress() {
   let cancelUrl = dialog.dataset.cancelUrl;
   let finished = false;
   let cancelling = false;
+  let operation = dialog.dataset.operation;
+
+  function label() { return operation === "remove" ? "Removal" : "Deployment"; }
+
+  function prepare(mode) {
+    operation = mode;
+    byId("deployment-progress-title").textContent = label() + " progress";
+    meter.setAttribute("aria-label", label() + " progress");
+    phase.textContent = "Preparing " + label().toLowerCase();
+    message.textContent = mode === "remove"
+      ? "Original files will be restored." : "Existing files are backed up before installation.";
+  }
 
   function stop(title, detail, success = false) {
     finished = true;
@@ -528,8 +540,8 @@ function initDeploymentProgress() {
   function update(job) {
     if (finished) return;
     if (job.state !== "running") {
-      const title = {succeeded: "Deployment complete", cancelled: "Deployment cancelled",
-        failed: "Deployment failed"}[job.state];
+      const title = label() + " " + {succeeded: "complete", cancelled: "cancelled",
+        failed: "failed"}[job.state];
       stop(title, job.message, job.state === "succeeded");
       return;
     }
@@ -541,8 +553,10 @@ function initDeploymentProgress() {
     } else {
       const percent = job.total ? Math.min(100, job.completed / job.total * 100) : 100;
       meter.value = percent;
-      bytes.textContent = prettySize(job.completed) + " / " + prettySize(job.total) +
-        " (" + Math.floor(percent) + "%)";
+      const amount = job.unit === "items"
+        ? job.completed + " / " + job.total + " items"
+        : prettySize(job.completed) + " / " + prettySize(job.total);
+      bytes.textContent = amount + " (" + Math.floor(percent) + "%)";
     }
     cancel.disabled = cancelling || !job.can_cancel;
     message.textContent = job.cancel_requested
@@ -556,13 +570,13 @@ function initDeploymentProgress() {
       const response = await fetch(statusUrl, {headers: {"Accept": "application/json"}});
       const data = await response.json();
       if (response.status === 404) {
-        stop("Deployment status unavailable", data.error);
+        stop(label() + " status unavailable", data.error);
         return;
       }
       if (!response.ok) throw new Error(data.error);
       update(data);
     } catch {
-      message.textContent = "Connection interrupted. Retrying deployment status…";
+      message.textContent = "Connection interrupted. Retrying operation status…";
     }
     if (!finished) window.setTimeout(poll, 350);
   }
@@ -579,7 +593,7 @@ function initDeploymentProgress() {
       if (!response.ok) throw new Error(data.error);
       update(data);
     } catch {
-      message.textContent = "Could not confirm cancellation. Checking deployment status…";
+      message.textContent = "Could not confirm cancellation. Checking operation status…";
     } finally {
       cancelling = false;
     }
@@ -587,15 +601,16 @@ function initDeploymentProgress() {
 
   dialog.addEventListener("cancel", (event) => event.preventDefault());
 
-  document.querySelectorAll("[data-deploy-form]").forEach((form) => {
+  document.querySelectorAll("[data-mod-form]").forEach((form) => {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const trigger = document.querySelector('[data-deploy-trigger="' + form.dataset.deployForm + '"]');
+      prepare(form.dataset.operation);
+      const trigger = document.querySelector('[data-mod-trigger="' + form.dataset.modForm + '"]');
       for (const control of [trigger, form.querySelector('[type="submit"]')]) {
         control.disabled = true;
-        control.classList.remove("btn-success");
+        control.classList.remove("btn-success", "btn-danger", "btn-outline-danger");
         control.classList.add("btn-secondary");
-        control.textContent = "Deploying…";
+        control.textContent = operation === "remove" ? "Removing…" : "Deploying…";
       }
       form.closest("dialog").close();
       openDialog(dialog.id);
@@ -606,14 +621,14 @@ function initDeploymentProgress() {
         });
         const data = await response.json();
         if (!response.ok) {
-          stop("Deployment could not start", data.error);
+          stop(label() + " could not start", data.error);
           return;
         }
         statusUrl = data.status_url;
         cancelUrl = data.cancel_url;
         poll();
       } catch {
-        stop("Connection interrupted", "Return to Projects to check whether deployment started.");
+        stop("Connection interrupted", "Return to Projects to check whether the operation started.");
       }
     });
   });
