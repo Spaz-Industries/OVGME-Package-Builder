@@ -10,9 +10,15 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["Flask>=3.1,<4", "stream-zip>=0.0.84,<0.1"]
+dependencies = ["Flask>=3.1,<4", "stream-zip>=0.0.84,<0.1", "waitress>=3.0.2,<4", "filelock>=3.16,<4"]
+
+[project.scripts]
+ovgme-builder = "ovgme_builder.desktop:main"
 
 [project.optional-dependencies]
+desktop = ["pywebview>=6,<7; sys_platform == 'win32'"]
+build = ["pyinstaller>=6.12,<7; sys_platform == 'win32'"]
+
 dev = [
     "pytest>=8,<10",
     "pytest-cov>=7,<8",
@@ -55,5 +61,5 @@ strict = true
 files = ["src", "tests", "scripts"]
 
 [[tool.mypy.overrides]]
-module = ["radon.*"]
+module = ["radon.*", "waitress.*", "webview.*"]
 ignore_missing_imports = true

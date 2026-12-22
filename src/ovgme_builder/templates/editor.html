@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "forms.html" import revision, metadata_fields, dialog_heading with context %}
+{% from "forms.html" import revision, metadata_fields, dialog_heading, submission, submission_progress with context %}
 {% block title %}{{ project.metadata.name }} · OVGME Package Builder{% endblock %}
 {% block main_class %}app-main editor-main{% endblock %}
 {% block content %}
@@ -10,7 +10,7 @@
     <div class="editor-meta"><span class="destination-label">{{ project.destination_label }}</span><span class="meta-divider"></span><span>Revision {{ project.revision }}</span><span class="meta-divider"></span><span>{{ file_count }} file{{ 's' if file_count != 1 else '' }}</span><span class="meta-divider"></span><span id="total-size" data-bytes="{{ total_bytes }}"></span></div>
   </div>
   <div class="editor-actions">
-    <form method="post" action="{{ url_for('web.duplicate', project_id=project.id) }}">{{ revision(project) }}<button class="btn btn-outline-secondary" type="submit">Duplicate</button></form>
+    <form method="post" action="{{ url_for('web.duplicate', project_id=project.id) }}" data-once-form data-working="Duplicating project…">{{ revision(project) }}{{ submission(url_for('web.duplicate', project_id=project.id)) }}<button class="btn btn-outline-secondary" type="submit">Duplicate</button>{{ submission_progress() }}</form>
     <button class="btn btn-outline-danger" type="button" data-open-dialog="delete-project-dialog">Delete</button>
     <form method="post" action="{{ url_for('web.export', project_id=project.id) }}" data-export-form>{{ revision(project) }}<button class="btn btn-primary" type="submit" {% if not view.plan %}disabled{% endif %}>Download ZIP</button></form>
   </div>

@@ -48,3 +48,15 @@
 {% macro dialog_heading(title, id) -%}
 <div class="dialog-header"><h2 class="h5 mb-0" id="{{ id }}">{{ title }}</h2><button type="button" class="btn-close" aria-label="Close dialog" data-close-dialog></button></div>
 {%- endmacro %}
+
+{% macro submission(action) -%}
+<input type="hidden" name="submission_id" value="{{ submission_token(action) }}">
+{%- endmacro %}
+{% macro submission_progress(upload=false) -%}
+<div class="mt-3" data-transfer-status hidden>
+  <progress max="100" aria-label="Operation progress"></progress>
+  <p class="small mt-1 mb-0" role="status"></p>
+  {% if upload %}<button class="btn btn-sm btn-outline-secondary mt-2" type="button" data-cancel-transfer>Cancel upload</button>{% endif %}
+</div>
+<div class="text-danger mt-2" role="alert" data-transfer-error></div>
+{%- endmacro %}

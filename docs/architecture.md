@@ -181,3 +181,52 @@ A local archive library setting stores a validated existing directory. The user 
 selects ZIP files by their safe single-component names. Each is copied to application
 staging and sent through the same archive importer; no original ZIP is changed.
 Neither deployment state nor settings are emitted in any package.
+
+
+## ADR-010 — Windows desktop composition and distribution
+
+Phase 4A adds a Python entry point, not a second UI or packaging engine. The same
+Flask factory, templates, application services and SQLite repository serve the
+pywebview WebView2 window and optional default-browser fallback. Waitress listens
+only on an atomically reserved IPv4 loopback socket, first trying the last successful
+port and then an OS-assigned port. Flask retains its local Host/remote-address and
+CSRF controls. The WSGI request-body bound matches the original application limit;
+no general network listener, debug/developer server or native JavaScript bridge is
+enabled.
+
+The launcher owns the process lifetime. A per-user file lock prevents a second
+desktop instance. A WSGI lifecycle guard counts open responses and rejects shutdown
+while a deployment/removal job or request is active, including downloads. Safe exit
+stops accepting requests and drains workers before releasing the instance lock.
+The File menu provides a confirmed CSRF-protected desktop-only exit command, also
+available in browser fallback.
+
+The installer manages binaries only. Desktop storage uses the user's local
+application data directory; an atomic pointer identifies the selected workspace
+and preferred port. An explicit first-launch option adopts an existing local Flask
+workspace in place after checking the database, referenced snapshots and deployment
+staging directories. Never copy or reset deployed state, silently switch to another
+root, or run two independent Flask/desktop processes on one workspace. A backup of
+the full data root and exclusive ownership remain prerequisites.
+
+PyInstaller one-folder builds collect the existing Python package data and WebView2
+support; Inno Setup installs per user without elevated privileges or automatic
+first launch. Hosted CI verifies frozen resources and actual silent install/uninstall,
+while trusted main builds use existing self-hosted labels. Windows interactive
+acceptance remains a separate release gate. Hosted security is deferred to 4B.
+
+
+### One-shot local project submissions
+
+Create, duplicate, ZIP import and legacy batch import use server-issued,
+session- and action-scoped form receipts. Claims are atomic under a lock; a
+claimed form is never reused, even after an ambiguous failure. A second form
+for the same operation cannot start while one is running. The legacy batch
+stores per-archive results in its receipt and redirects to a read-only GET;
+reloads never repeat writes. Receipts are bounded and in-memory for the
+single local process; stale/evicted or previous-process forms fail closed.
+They are not project IDs or name-based deduplication. Deliberate imports or
+copies from fresh forms still work. Hosted multi-process support will require
+shared receipt storage. UI controls are locked before any request and a
+completed dialog is dismissed before navigation, with a view-results link
+if navigation is interrupted.

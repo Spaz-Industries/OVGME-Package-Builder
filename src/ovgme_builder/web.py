@@ -1,5 +1,7 @@
 """Local HTTP adapter; package and project rules remain in application services."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from hmac import compare_digest
 from importlib.metadata import version
@@ -28,6 +30,7 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from ovgme_builder.application.deployment_jobs import DeploymentJobs, JobSnapshot
 from ovgme_builder.application.deployments import DeploymentService
+from ovgme_builder.application.form_submissions import FormSubmissions, Submission
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
@@ -72,10 +75,27 @@ def _csrf_token() -> str:
     return cast(str, session["csrf_token"])
 
 
+def _submissions() -> FormSubmissions:
+    return cast(FormSubmissions, current_app.extensions["ovgme_form_submissions"])
+
+
+def _issue_submission(action: str) -> str:
+    return _submissions().issue(_csrf_token(), action)
+
+
+@contextmanager
+def _claim_submission() -> Iterator[Submission]:
+    with _submissions().claim(
+        request.form.get("submission_id", ""), _csrf_token(), request.path
+    ) as receipt:
+        yield receipt
+
+
 @bp.context_processor
 def _template_context() -> dict[str, object]:
     return {
         "csrf_token": _csrf_token,
+        "submission_token": _issue_submission,
         "archive_limits": _limits(),
         "target_profiles": tuple(TargetProfile),
         "default_target": TargetProfile.GENERIC.value,
@@ -208,6 +228,17 @@ def _editor_redirect(project_id: UUID, message: str) -> Response:
     return cast(Response, redirect(url_for("web.editor", project_id=project_id), code=303))
 
 
+def _mutation_response(location: str) -> Response:
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(url=location)
+    return cast(Response, redirect(location, code=303))
+
+
+def _creation_response(project_id: UUID, message: str) -> Response:
+    flash(message, "success")
+    return _mutation_response(url_for("web.editor", project_id=project_id))
+
+
 @bp.get("/")
 def home() -> str:
     active_job = _jobs().active()
@@ -225,10 +256,16 @@ def about() -> str:
 
 @bp.get("/legacy")
 def legacy() -> str:
-    return _legacy_page()
+    identity = request.args.get("receipt")
+    results = (
+        _submissions().results(identity, _csrf_token(), url_for("web.legacy_import"))
+        if identity
+        else ()
+    )
+    return _legacy_page(results)
 
 
-def _legacy_page(results: list[tuple[str, str]] | None = None) -> str:
+def _legacy_page(results: tuple[tuple[str, str], ...] = ()) -> str:
     value = _legacy().configured()
     try:
         archives = _legacy().list(value)
@@ -241,7 +278,7 @@ def _legacy_page(results: list[tuple[str, str]] | None = None) -> str:
         directory=value,
         archives=archives,
         library_error=error,
-        results=results or [],
+        results=results,
     )
 
 
@@ -259,7 +296,7 @@ def legacy_settings() -> Response:
 
 
 @bp.post("/legacy/import")
-def legacy_import() -> str:
+def legacy_import() -> Response:
     names = list(dict.fromkeys(request.form.getlist("archives")))
     if not names:
         raise PackageError("Select at least one archive to import.")
@@ -267,17 +304,22 @@ def legacy_import() -> str:
         raise PackageError("Select no more than 100 archives at a time.")
     target, destination = _target(), _destination()
     expected = request.form.get("library_root", "")
-    results = []
-    for name in names:
-        try:
-            project = _legacy().import_one(name, target, destination, expected_directory=expected)
-            message = f"Imported {project.metadata.name}."
-            if Path(name).stem != project.metadata.name:
-                message += f" Used internal mod folder rather than ZIP filename ({name})."
-            results.append(("success", message))
-        except (PackageError, OSError) as error:
-            results.append(("danger", f"Could not import {name}: {error}"))
-    return _legacy_page(results)
+    with _claim_submission() as receipt:
+        results = []
+        for name in names:
+            try:
+                project = _legacy().import_one(
+                    name, target, destination, expected_directory=expected
+                )
+                message = f"Imported {project.metadata.name}."
+                if Path(name).stem != project.metadata.name:
+                    message += f" Used internal mod folder rather than ZIP filename ({name})."
+                results.append(("success", message))
+            except (PackageError, OSError) as error:
+                results.append(("danger", f"Could not import {name}: {error}"))
+        receipt.results = tuple(results)
+    location = url_for("web.legacy", receipt=request.form["submission_id"])
+    return _mutation_response(location)
 
 
 @bp.post("/projects/<uuid:project_id>/deploy")
@@ -327,6 +369,20 @@ def undeploy(project_id: UUID) -> ResponseReturnValue:
     return cast(Response, redirect(url_for("web.home"), code=303))
 
 
+@bp.post("/desktop/exit")
+def desktop_exit() -> ResponseReturnValue:
+    # The ordinary Flask application has no process shutdown endpoint.
+    from ovgme_builder.desktop_server import DesktopLifecycle
+
+    lifecycle = current_app.extensions.get("ovgme_desktop_lifecycle")
+    if not isinstance(lifecycle, DesktopLifecycle):
+        abort(404)
+    _confirm("Confirm exit before continuing.")
+    if not lifecycle.request_close(from_request=True):
+        raise RevisionConflict("An operation is still running. Wait for it or cancel safely.")
+    return render_template("desktop_exit.html")
+
+
 @bp.get("/health")
 def health() -> Response:
     return jsonify(status="ok")
@@ -334,8 +390,10 @@ def health() -> Response:
 
 @bp.post("/projects")
 def create() -> Response:
-    project = _projects().create(_metadata(), destination=_destination())
-    return _editor_redirect(project.id, "Project created.")
+    metadata, destination = _metadata(), _destination()
+    with _claim_submission():
+        project = _projects().create(metadata, destination=destination)
+    return _creation_response(project.id, "Project created.")
 
 
 @bp.get("/projects/<uuid:project_id>")
@@ -359,8 +417,10 @@ def metadata(project_id: UUID) -> Response:
 
 @bp.post("/projects/<uuid:project_id>/duplicate")
 def duplicate(project_id: UUID) -> Response:
-    project = _projects().duplicate(project_id, _revision())
-    return _editor_redirect(project.id, "Independent project copy created.")
+    revision = _revision()
+    with _claim_submission():
+        project = _projects().duplicate(project_id, revision)
+    return _creation_response(project.id, "Independent project copy created.")
 
 
 @bp.post("/projects/<uuid:project_id>/delete")
@@ -418,7 +478,7 @@ def import_package() -> Response:
     validate_component(archive.filename)
     size = _stream_size(archive.stream)
     _limits().check_archive(size)
-    with TemporaryDirectory(prefix="ovgme-upload-") as temporary:
+    with _claim_submission(), TemporaryDirectory(prefix="ovgme-upload-") as temporary:
         staged = Path(temporary) / archive.filename
         with staged.open("xb") as sink:
             copy_exact(archive.stream, sink, size)
@@ -429,10 +489,7 @@ def import_package() -> Response:
             "Rebuilt ZIPs will use this name.",
             "info",
         )
-    if request.accept_mimetypes.best == "application/json":
-        flash("Package imported as a new project.", "success")
-        return jsonify(url=url_for("web.editor", project_id=project.id))
-    return _editor_redirect(project.id, "Package imported as a new project.")
+    return _creation_response(project.id, "Package imported as a new project.")
 
 
 @bp.post("/projects/<uuid:project_id>/export")

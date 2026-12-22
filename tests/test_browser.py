@@ -327,3 +327,107 @@ def test_legacy_library_menu_and_local_deployment(
             proceed.set()
             removal_proceed.set()
             browser.close()
+
+
+@pytest.mark.browser
+def test_desktop_legacy_import_locks_and_dismisses_dialog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typing import cast
+    from zipfile import ZipFile
+
+    from ovgme_builder.application.legacy_archives import LegacyArchives
+    from ovgme_builder.application.projects import ProjectService
+    from ovgme_builder.desktop_server import LocalServer
+    from ovgme_builder.domain.package import TargetProfile
+    from ovgme_builder.domain.project import DestinationDetails, Project
+
+    library = tmp_path / "library"
+    library.mkdir()
+    with ZipFile(library / "Large.zip", "w") as archive:
+        archive.writestr("Large/file.txt", b"fixture")
+    app = create_app({"PROJECT_DATA_ROOT": tmp_path / "private"})
+    legacy = cast(LegacyArchives, app.extensions["ovgme_legacy"])
+    projects = cast(ProjectService, app.extensions["ovgme_projects"])
+    legacy.configure(str(library))
+    original = legacy.import_one
+    paused, proceed = Event(), Event()
+
+    def slow_import(
+        name: str,
+        target: TargetProfile,
+        destination: DestinationDetails,
+        *,
+        expected_directory: str | None = None,
+    ) -> Project:
+        paused.set()
+        assert proceed.wait(15)
+        return original(name, target, destination, expected_directory=expected_directory)
+
+    monkeypatch.setattr(legacy, "import_one", slow_import)
+    with LocalServer(app) as server, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(server.url + "legacy")
+            form = page.locator("[data-legacy-import]")
+            submit = form.locator('button[type="submit"]')
+            submit.click()
+            expect(form.get_by_role("alert")).to_contain_text("Select at least one archive")
+            expect(submit).to_be_enabled()
+            page.get_by_label("Large.zip").check()
+            data = form.evaluate("(form) => Object.fromEntries(new FormData(form))")
+            submit.click()
+            assert paused.wait(5)
+            expect(submit).to_be_disabled()
+            expect(submit).to_have_text("Importing selected packages…")
+            dialog = page.get_by_role("dialog", name="Importing selected packages")
+            expect(dialog).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(dialog).to_be_visible()
+            assert not server.lifecycle.request_close()
+            # Simulate a repeated submit event and a stale duplicate HTTP request.
+            form.dispatch_event("submit")
+            duplicate = page.request.post(
+                server.url + "legacy/import", form=data, headers={"Accept": "application/json"}
+            )
+            assert duplicate.status == 409
+            assert "already submitted" in duplicate.json()["error"]
+            # Simulate a result navigation that does not replace the document.
+            # HTTP 204 leaves the current page in place, like a stalled native view.
+            page.route("**/legacy?receipt=*", lambda route: route.fulfill(status=204), times=1)
+            with page.expect_request(lambda request: "/legacy?receipt=" in request.url):
+                proceed.set()
+            expect(page.locator("#operation-notice")).to_contain_text("Operation completed.")
+            expect(page.locator("#legacy-import-progress")).not_to_be_visible()
+            expect(submit).to_be_disabled()
+            expect(submit).to_have_text("Completed")
+            expect(form).to_have_attribute("aria-busy", "false")
+            page.locator("#operation-notice").get_by_role("link", name="View results").click()
+            expect(page.get_by_text("Imported Large.", exact=True)).to_be_visible()
+            assert "/legacy?receipt=" in page.url
+            assert len(projects.list()) == 1
+            page.reload()
+            expect(page.get_by_text("Imported Large.", exact=True)).to_be_visible()
+            assert len(projects.list()) == 1
+            page.get_by_label("Large.zip").check()
+            page.route(
+                "**/legacy/import",
+                lambda route: route.fulfill(status=500, json={"error": "Simulated failure."}),
+                times=1,
+            )
+            submit.click()
+            expect(form.get_by_role("alert")).to_contain_text("Simulated failure.")
+            expect(page.locator("#legacy-import-progress")).not_to_be_visible()
+            expect(submit).to_be_disabled()
+            expect(form.get_by_role("link", name="Reload page")).to_be_visible()
+            assert len(projects.list()) == 1
+            page.get_by_role("link", name="View projects").click()
+            expect(page.locator(".project-card")).to_have_count(1)
+            page.wait_for_load_state("networkidle")
+            assert server.lifecycle.request_close()
+        finally:
+            proceed.set()
+            browser.close()

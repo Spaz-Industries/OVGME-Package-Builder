@@ -1,6 +1,16 @@
 {% extends "base.html" %}
-{% from "forms.html" import token, target_select, dialog_heading with context %}
-{% block title %}Legacy package library · OVGME Package Builder{% endblock %}
+{% from "forms.html" import token, target_select, dialog_heading, submission, submission_progress with context %}
+{% block title %}Legacy package library · OVGME Package Builder<dialog class="app-dialog" id="legacy-import-progress" aria-labelledby="legacy-import-progress-title">
+  <div class="dialog-header"><h2 class="h5 mb-0" id="legacy-import-progress-title">Importing selected packages</h2></div>
+  <div class="dialog-body">
+    <p>Large packages may take a while to validate and copy. Please wait until import finishes.</p>
+    <div data-transfer-status hidden>
+      <progress aria-label="Import progress"></progress>
+      <p class="small mt-2 mb-0" role="status"></p>
+    </div>
+  </div>
+</dialog>
+{% endblock %}
 {% block content %}
 <section class="settings-page">
   <h1>Legacy package library</h1>
@@ -28,8 +38,9 @@
     <section class="project-card">
       <h2 class="h5 mb-0">Available packages <span class="text-body-secondary small">({{ archives|length }})</span></h2>
       {% if archives %}
-      <form action="{{ url_for('web.legacy_import') }}" method="post">
+      <form action="{{ url_for('web.legacy_import') }}" method="post" data-once-form data-legacy-import data-working="Importing selected packages…" data-progress-dialog="legacy-import-progress">
         {{ token() }}
+        {{ submission(url_for('web.legacy_import')) }}
         <input type="hidden" name="library_root" value="{{ directory }}">
         <div class="table-responsive archive-list mb-3">
           <table class="table align-middle">
@@ -42,6 +53,7 @@
         {{ target_select('', 'legacy-profile') }}
         <p class="form-text mt-3">All selected packages use these destination settings. Imports are independent; any rejected archive is reported separately.</p>
         <button type="submit" class="btn btn-primary">Import selected packages</button>
+        <div class="text-danger mt-2" role="alert" data-transfer-error></div>
       </form>
       {% else %}<p class="text-body-secondary mb-0">No supported ZIP files in this folder.</p>{% endif %}
     </section>
@@ -61,6 +73,16 @@
   <div class="dialog-footer">
     <button class="btn btn-outline-secondary" type="button" data-close-dialog>Cancel</button>
     <button class="btn btn-primary" id="folder-select" type="button" disabled>Select folder</button>
+  </div>
+</dialog>
+<dialog class="app-dialog" id="legacy-import-progress" aria-labelledby="legacy-import-progress-title">
+  <div class="dialog-header"><h2 class="h5 mb-0" id="legacy-import-progress-title">Importing selected packages</h2></div>
+  <div class="dialog-body">
+    <p>Large packages may take a while to validate and copy. Please wait until import finishes.</p>
+    <div data-transfer-status hidden>
+      <progress aria-label="Import progress"></progress>
+      <p class="small mt-2 mb-0" role="status"></p>
+    </div>
   </div>
 </dialog>
 {% endblock %}
