@@ -8,6 +8,7 @@ on:
       - '**/*.yaml'
   push:
     branches: [main]
+    tags: ['v*']
     paths-ignore:
       - '**/*.yml'
       - '**/*.yaml'
@@ -21,13 +22,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tag-verification:
+    name: Validate release tag
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.validate.outputs.commit }}
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - name: Select repository object format
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require a main-branch commit and matching application version
+        id: validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_ACTOR" = 'dependabot[bot]' ]; then
+            echo 'Dependabot cannot publish releases.' >&2
+            exit 1
+          fi
+          commit="$(git rev-parse HEAD)"
+          test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?", version):
+              raise SystemExit("Invalid application version")
+          if os.environ["GITHUB_REF_NAME"] != f"v{version}":
+              raise SystemExit(f"Release tag must be v{version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}", file=output)
+          PY
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
   quality:
     name: Quality (${{ matrix.os }})
+    needs: tag-verification
+    if: ${{ !cancelled() && (needs.tag-verification.result == 'success' || (needs.tag-verification.result == 'skipped' && (github.event_name != 'push' || github.ref_type != 'tag'))) }}
     timeout-minutes: 30
     # Public PRs and non-main manual runs stay on disposable hosted runners.
-    # Only trusted main builds use organization self-hosted runners. Restrict the
-    # organization runner group to this protected main workflow before granting access.
-    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || github.actor == 'dependabot[bot]') && format('["{0}"]', matrix.os) || matrix.labels) }}
+    # Trusted main builds and validated main-ancestor release tags use self-hosted runners.
+    # Restrict the runner group, main, and v* tag creation to trusted maintainers.
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && needs.tag-verification.result != 'success') || github.actor == 'dependabot[bot]') && format('["{0}"]', matrix.os) || matrix.labels) }}
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +149,12 @@ jobs:
             throw 'The portable Python runtime failed its version or module checks.'
           }
           Split-Path -Parent $python | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify the checked-out release commit
+        if: needs.tag-verification.result == 'success'
+        env:
+          EXPECTED_COMMIT: ${{ needs.tag-verification.outputs.commit }}
+        run: |
+          python -c "import os, subprocess; assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == os.environ['EXPECTED_COMMIT'], 'Release tag moved after validation'"
       - name: Create isolated Python environment
         run: python -m venv --clear .venv
       - name: Select isolated Python environment (Linux)
@@ -126,7 +185,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           INNO_SETUP_ISCC: ${{ vars.INNO_SETUP_ISCC }}
-          HOSTED_BUILD: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' || github.actor == 'dependabot[bot]' }}
+          HOSTED_BUILD: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && needs.tag-verification.result != 'success') || github.actor == 'dependabot[bot]' }}
         run: |
           python -m pip install -e '.[desktop,build]'
           if ($LASTEXITCODE -ne 0) { throw 'Desktop build dependencies failed to install.' }
@@ -158,6 +217,8 @@ jobs:
           }
   browser-smoke:
     name: Windows Chromium smoke
+    needs: tag-verification
+    if: ${{ !cancelled() && (needs.tag-verification.result == 'success' || (needs.tag-verification.result == 'skipped' && (github.event_name != 'push' || github.ref_type != 'tag'))) }}
     timeout-minutes: 30
     runs-on: windows-latest
     defaults:
@@ -177,6 +238,121 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify the checked-out release commit
+        if: needs.tag-verification.result == 'success'
+        env:
+          EXPECTED_COMMIT: ${{ needs.tag-verification.outputs.commit }}
+        run: |
+          python -c "import os, subprocess; assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == os.environ['EXPECTED_COMMIT'], 'Release tag moved after validation'"
       - run: python -m pip install -e '.[dev]'
       - run: python -m playwright install chromium
       - run: python -m pytest -m browser
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [tag-verification, quality, browser-smoke]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.tag-verification.result == 'success'
+    # Publication is gated on every build/test job; no repository code is executed here.
+    runs-on: ${{ fromJSON(vars.LINUX_RUNNER || '["self-hosted","Linux","X64"]') }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_COMMIT: ${{ needs.tag-verification.outputs.commit }}
+      RELEASE_VERSION: ${{ needs.tag-verification.outputs.version }}
+    steps:
+      - name: Clear release staging directory
+        shell: bash
+        run: |
+          directory="$RUNNER_TEMP/ovgme-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          rm -rf -- "$directory"
+          echo "RELEASE_DIR=$directory" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ovgme-windows-x64
+          path: ${{ env.RELEASE_DIR }}
+      - name: Verify assets and publish versioned release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const crypto = require('node:crypto');
+            const {owner, repo} = context.repo;
+            const tag = context.ref.replace(/^refs\/tags\//, '');
+            const version = process.env.RELEASE_VERSION;
+            const commit = process.env.RELEASE_COMMIT;
+            const directory = process.env.RELEASE_DIR;
+            if (tag !== 'v' + version) throw new Error('Release tag/version mismatch');
+
+            // Confirm the tag still identifies the exact commit tested, including annotated tags.
+            async function verifyTag() {
+              let object = (await github.rest.git.getRef({owner, repo, ref: 'tags/' + tag})).data.object;
+              while (object.type === 'tag') {
+                object = (await github.rest.git.getTag({owner, repo, tag_sha: object.sha})).data.object;
+              }
+              if (object.type !== 'commit' || object.sha !== commit) {
+                throw new Error('Release tag no longer points to the validated commit');
+              }
+            }
+
+            await verifyTag();
+            const base = 'OVGME-Package-Builder-' + version + '-win-x64';
+            const binaries = [base + '.zip', base + '-Setup.exe'];
+            const manifest = 'SHA256SUMS.txt';
+            const names = [...binaries, manifest];
+            const actual = fs.readdirSync(directory).sort();
+            if (JSON.stringify(actual) !== JSON.stringify([...names].sort())) {
+              throw new Error('Unexpected release artifact contents: ' + actual.join(', '));
+            }
+            const data = new Map(names.map(name => [name, fs.readFileSync(path.join(directory, name))]));
+            const expected = binaries.map(name =>
+              crypto.createHash('sha256').update(data.get(name)).digest('hex') + '  ' + name
+            ).sort();
+            const sums = data.get(manifest).toString('ascii').trim().split(/\r?\n/).sort();
+            if (JSON.stringify(sums) !== JSON.stringify(expected)) {
+              throw new Error('Release asset checksums do not match');
+            }
+
+            // Never overwrite a public release. Resume only drafts created by this workflow
+            // for the same commit; failed uploads may otherwise leave partial draft assets.
+            const marker = '<!-- ovgme-ci-release:' + commit + ' -->';
+            const releases = await github.paginate(github.rest.repos.listReleases, {owner, repo, per_page: 100});
+            let release = releases.find(item => item.tag_name === tag);
+            if (release && !release.draft) {
+              core.notice('Release ' + tag + ' already exists; published assets are unchanged.');
+              return;
+            }
+            if (release) {
+              if (!(release.body || '').includes(marker)) {
+                throw new Error('An unrelated draft exists for ' + tag + '; review it manually');
+              }
+              const assets = await github.paginate(github.rest.repos.listReleaseAssets,
+                {owner, repo, release_id: release.id, per_page: 100});
+              for (const asset of assets) {
+                await github.rest.repos.deleteReleaseAsset({owner, repo, asset_id: asset.id});
+              }
+            } else {
+              const runUrl = context.serverUrl + '/' + owner + '/' + repo + '/actions/runs/' + context.runId;
+              release = (await github.rest.repos.createRelease({
+                owner, repo, tag_name: tag, target_commitish: commit, name: 'OVGME Package Builder ' + tag,
+                body: 'Built and validated by [GitHub Actions](' + runUrl + ').\n\n' + marker,
+                draft: true, prerelease: false, generate_release_notes: true
+              })).data;
+            }
+            for (const name of names) {
+              const content = data.get(name);
+              await github.rest.repos.uploadReleaseAsset({
+                owner, repo, release_id: release.id, name, data: content,
+                headers: {'content-type': 'application/octet-stream', 'content-length': content.length}
+              });
+            }
+            await verifyTag();
+            const result = await github.rest.repos.updateRelease({
+              owner, repo, release_id: release.id, draft: false
+            });
+            core.notice('Published ' + result.data.html_url);
+      - name: Clean release staging directory
+        if: always() && env.RELEASE_DIR != ''
+        shell: bash
+        run: rm -rf -- "$RELEASE_DIR"
