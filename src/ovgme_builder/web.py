@@ -238,6 +238,12 @@ def _legacy_page(results: list[tuple[str, str]] | None = None) -> str:
     )
 
 
+@bp.post("/legacy/browse")
+def legacy_browse() -> Response:
+    listing = _legacy().browse(request.form.get("path", ""))
+    return jsonify(asdict(listing))
+
+
 @bp.post("/legacy/settings")
 def legacy_settings() -> Response:
     _legacy().configure(request.form.get("directory", "").strip())

@@ -71,7 +71,10 @@ for exported ZIPs. Keep separate projects for separate roots.
   serialized within this workspace, not against external processes. The journal is
   designed for process interruption; it is not a power-loss-safe filesystem transaction.
 - **File → Legacy package library** saves an existing local archive directory in SQLite.
-  Select one or more top-level ZIPs, choose destination settings and import. Each archive
+  Choose **Browse…**, navigate local drives and folders, select the folder, then **Save directory**
+  (or type its absolute path). Only directory names are listed by the picker; it skips
+  links and protected workspace/deployment folders. Select one or more top-level ZIPs,
+  choose destination settings and import. Each archive
   is independently validated, original ZIPs remain unchanged, and failed imports are
   reported individually. **Help → About** displays the installed application version.
 - Direct filesystem deployment and library browsing are local-only features. Do not

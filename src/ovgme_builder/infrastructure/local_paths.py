@@ -6,9 +6,13 @@ from ovgme_builder.domain.paths import PackageError, windows_key
 from ovgme_builder.infrastructure.filesystem import directory_chain
 
 
-def directory(value: str) -> Path:
+def directory(value: str, *, allow_root: bool = False) -> Path:
     path = Path(value)
-    if not path.is_absolute() or ".." in path.parts or path == Path(path.anchor):
+    if (
+        not path.is_absolute()
+        or ".." in path.parts
+        or (not allow_root and path == Path(path.anchor))
+    ):
         raise PackageError("Select an existing absolute directory, not a drive or filesystem root.")
     if path.drive.startswith("\\\\"):
         raise PackageError("Network and device paths are not supported.")

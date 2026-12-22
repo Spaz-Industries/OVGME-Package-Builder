@@ -161,3 +161,11 @@ button.entry-name:hover { color: var(--app-accent); text-decoration: underline; 
 .deployment-status { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .deployment-status > div { flex-basis: 100%; }
 .project-card-footer { flex-wrap: wrap; }
+
+.folder-picker { width: min(600px, calc(100vw - 24px)); }
+.folder-current { padding: 9px 12px; background: var(--app-raised); border-radius: 6px; font-size: .85rem; }
+.folder-list { min-height: 100px; max-height: min(42vh, 360px); overflow: auto; border: 1px solid var(--app-line); border-radius: 6px; }
+.folder-entry { display: flex; align-items: center; width: 100%; gap: 10px; border: 0; border-bottom: 1px solid var(--app-line); background: transparent; color: var(--app-text); text-align: left; padding: 10px 12px; overflow-wrap: anywhere; }
+.folder-entry:last-child { border-bottom: 0; }
+.folder-entry::before { content: ""; flex-shrink: 0; width: 16px; height: 12px; background: #cb9c44; border-radius: 2px; box-shadow: -2px -3px 0 -1px #ebbb60; }
+.folder-entry:hover, .folder-entry:focus-visible { background: var(--app-hover); }

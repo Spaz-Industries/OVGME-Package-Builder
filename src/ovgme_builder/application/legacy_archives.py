@@ -10,6 +10,7 @@ from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import TargetProfile
 from ovgme_builder.domain.paths import PackageError, validate_component
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
+from ovgme_builder.infrastructure.directory_browser import FolderListing, browse_folder
 from ovgme_builder.infrastructure.filesystem import copy_exact, safe_stat
 from ovgme_builder.infrastructure.local_paths import directory, separate
 
@@ -36,6 +37,11 @@ class LegacyArchives:
     def configured(self) -> str:
         with self._repository.transaction() as records:
             return records.setting(ARCHIVE_DIRECTORY)
+
+    def browse(self, value: str) -> FolderListing:
+        with self._repository.transaction() as records:
+            protected = (self._private, *(Path(item.root) for item in records.list_deployments()))
+        return browse_folder(value, protected)
 
     def configure(self, value: str) -> None:
         with self._repository.transaction() as records:

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "forms.html" import token, target_select with context %}
+{% from "forms.html" import token, target_select, dialog_heading with context %}
 {% block title %}Legacy package library · OVGME Package Builder{% endblock %}
 {% block content %}
 <section class="settings-page">
@@ -8,8 +8,11 @@
   <form class="project-card mb-4" method="post" action="{{ url_for('web.legacy_settings') }}">
     {{ token() }}
     <div><label for="legacy-directory" class="form-label">Archive directory</label>
-      <input id="legacy-directory" class="form-control" name="directory" value="{{ directory }}" placeholder="C:\Mods\OvGME" maxlength="1024">
-      <div class="form-text">Enter an existing absolute directory. Only ZIP files directly inside it are listed. Clear and save to disconnect the library.</div>
+      <div class="input-group">
+        <input id="legacy-directory" class="form-control" name="directory" value="{{ directory }}" placeholder="C:\Mods\OvGME" maxlength="1024">
+        <button id="legacy-browse" type="button" class="btn btn-outline-secondary">Browse…</button>
+      </div>
+      <div class="form-text">Browse or enter an existing absolute directory. Only ZIP files directly inside it are listed. Clear and save to disconnect the library.</div>
     </div>
     <div><button type="submit" class="btn btn-primary">Save directory</button></div>
   </form>
@@ -44,4 +47,20 @@
     </section>
   {% endif %}
 </section>
+<dialog class="app-dialog folder-picker" id="legacy-folder-picker" aria-labelledby="legacy-folder-title" data-browse-url="{{ url_for('web.legacy_browse') }}">
+  {{ dialog_heading('Choose archive directory', 'legacy-folder-title') }}
+  <div class="dialog-body">
+    <div class="d-flex gap-2 mb-3">
+      <button class="btn btn-sm btn-outline-secondary" id="folder-computer" type="button">Computer</button>
+      <button class="btn btn-sm btn-outline-secondary" id="folder-up" type="button" disabled>↑ Up</button>
+    </div>
+    <div class="folder-current destination-label" id="folder-current" aria-live="polite">Computer</div>
+    <div class="folder-list mt-2" id="folder-list" aria-label="Folders"></div>
+    <div id="folder-error" class="text-danger mt-2 small" role="alert"></div>
+  </div>
+  <div class="dialog-footer">
+    <button class="btn btn-outline-secondary" type="button" data-close-dialog>Cancel</button>
+    <button class="btn btn-primary" id="folder-select" type="button" disabled>Select folder</button>
+  </div>
+</dialog>
 {% endblock %}

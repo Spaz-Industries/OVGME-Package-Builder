@@ -427,3 +427,71 @@ function initEditor() {
 
 initImport();
 initEditor();
+
+/* Browse local directories without uploading their contents or persisting a selection. */
+function initLegacyFolderPicker() {
+  const dialog = byId("legacy-folder-picker");
+  if (!dialog) return;
+  const input = byId("legacy-directory");
+  const current = byId("folder-current");
+  const list = byId("folder-list");
+  const error = byId("folder-error");
+  const up = byId("folder-up");
+  const select = byId("folder-select");
+  let location = null;
+  let serial = 0;
+
+  async function load(path) {
+    const requestId = ++serial;
+    select.disabled = true;
+    up.disabled = true;
+    list.replaceChildren(element("p", "text-body-secondary p-2 mb-0", "Loading…"));
+    error.textContent = "";
+    try {
+      const response = await fetch(dialog.dataset.browseUrl, {
+        method: "POST",
+        headers: {"Accept": "application/json", "X-CSRF-Token": csrf},
+        body: new URLSearchParams({path}),
+      });
+      const data = await response.json();
+      if (requestId !== serial || !dialog.open) return;
+      if (!response.ok) throw new Error(data.error || "Unable to browse this folder.");
+      location = data;
+      current.textContent = data.path || "Computer";
+      list.replaceChildren();
+      for (const folder of data.folders) {
+        const entry = button("folder-entry", folder.name, () => load(folder.path));
+        list.append(entry);
+      }
+      if (!data.folders.length) {
+        list.append(element("p", "text-body-secondary p-2 mb-0", "No subfolders."));
+      }
+      select.disabled = !data.selectable;
+      up.disabled = !data.path;
+    } catch (failure) {
+      if (requestId !== serial || !dialog.open) return;
+      list.replaceChildren();
+      error.textContent = failure.message || "Unable to browse this folder.";
+      up.disabled = !location?.path;
+    }
+  }
+
+  byId("legacy-browse").addEventListener("click", () => {
+    location = null;
+    current.textContent = "Computer";
+    openDialog(dialog.id);
+    load(input.value.trim());
+  });
+  byId("folder-computer").addEventListener("click", () => load(""));
+  up.addEventListener("click", () => load(location?.parent || ""));
+  select.addEventListener("click", () => {
+    if (location?.selectable) {
+      input.value = location.path;
+      dialog.close();
+      input.focus();
+    }
+  });
+  dialog.addEventListener("close", () => { serial += 1; });
+}
+
+initLegacyFolderPicker();
