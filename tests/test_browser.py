@@ -197,6 +197,10 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             expect(page.get_by_role("heading", name="Package properties")).to_be_visible()
             assert_editor_actions_aligned(page)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            history = page.get_by_role("link", name="Revision history")
+            expect(history).to_be_visible()
+            history.click()
+            expect(page.get_by_role("heading", name="Revision history")).to_be_visible()
         finally:
             browser.close()
 
