@@ -1,5 +1,6 @@
 param(
     [string]$Iscc = $env:INNO_SETUP_ISCC,
+    [string]$Version = $env:RELEASE_VERSION,
     [switch]$TestInstaller
 )
 $ErrorActionPreference = 'Stop'
@@ -40,8 +41,12 @@ function Assert-Smoke([string]$Exe, [string]$Report) {
     }
 }
 
-$version = (& python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])").Trim()
-if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw 'Invalid application version.' }
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $Version = (& python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])").Trim()
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid application version.' }
+}
+$version = $Version.Trim()
+if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(\.(0|[1-9]\d*))?$') { throw 'Invalid application version.' }
 $root = (Get-Location).Path
 $work = Join-Path $root 'build\desktop'
 $dist = Join-Path $root 'dist\desktop'
