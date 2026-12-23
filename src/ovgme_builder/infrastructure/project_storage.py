@@ -84,16 +84,40 @@ class FileProjectStorage:
         selected: dict[str, tuple[PayloadEntry, bool]],
         progress: DeploymentProgress,
     ) -> None:
+        self._write_selection(self.path(source_id), destination_id, staged, selected, progress)
+
+    def write_repair(
+        self,
+        destination_id: UUID,
+        staged: Path,
+        selected: dict[str, PayloadEntry],
+        progress: DeploymentProgress,
+    ) -> None:
+        self._write_selection(
+            staged,
+            destination_id,
+            staged,
+            {path: (entry, True) for path, entry in selected.items()},
+            progress,
+        )
+
+    def _write_selection(
+        self,
+        source: Path,
+        destination_id: UUID,
+        staged: Path,
+        selected: dict[str, tuple[PayloadEntry, bool]],
+        progress: DeploymentProgress,
+    ) -> None:
         entries = tuple(
             PayloadEntry(path, entry.directory, entry.size) for path, (entry, _) in selected.items()
         )
         self._index(entries)
         total = sum(entry.size for entry in entries)
         self._limits.check_total(total)
-        source = self.path(source_id)
         self.create(destination_id)
         destination = self.path(destination_id)
-        progress.phase("Writing new revision", total)
+        progress.phase("Writing package snapshot", total)
         for path, (entry, incoming) in sorted(selected.items()):
             progress.checkpoint()
             target = destination.joinpath(*path_parts(path))
@@ -103,7 +127,7 @@ class FileProjectStorage:
             input_path = (staged if incoming else source).joinpath(*path_parts(entry.path))
             directory_chain(input_path.parent)
             if safe_stat(input_path) != (False, entry.size):
-                raise PackageError("Source file changed during merge")
+                raise PackageError("Source file changed during staging")
             with input_path.open("rb") as stream:
                 copy_update(UploadFile(path, stream, entry.size), target, progress)
 

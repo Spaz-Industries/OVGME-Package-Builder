@@ -48,7 +48,12 @@ def stage_files(
 
 
 def stage_zip(
-    root: Path, upload: UploadFile, limits: ArchiveLimits, progress: DeploymentProgress
+    root: Path,
+    upload: UploadFile,
+    limits: ArchiveLimits,
+    progress: DeploymentProgress,
+    *,
+    keep_archive: bool = False,
 ) -> None:
     limits.check_archive(upload.size)
     archive_path = root.parent / "source.zip"
@@ -67,4 +72,5 @@ def stage_zip(
                     copy_update(
                         UploadFile(member.path, reader, member.info.file_size), target, progress
                     )
-    archive_path.unlink()
+    if not keep_archive:
+        archive_path.unlink()

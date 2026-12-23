@@ -550,3 +550,39 @@ def test_merge_update_workflow(live_url: str, tmp_path: Path) -> None:
             expect(page.get_by_label("Version", exact=True)).to_have_value("2.0")
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_repair_zip_workflow(live_url: str, tmp_path: Path) -> None:
+    from zipfile import ZipFile
+
+    broken = tmp_path / "broken.zip"
+    with ZipFile(broken, "w") as archive:
+        archive.writestr("Wrapper/Mods/file.txt", b"payload")
+        archive.writestr("Other/ignored.txt", b"ignore")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("link", name="Inspect / repair ZIP").click()
+            page.get_by_label("ZIP archive").set_input_files(str(broken))
+            page.get_by_role("button", name="Inspect archive").click()
+            expect(page.get_by_role("heading", name="Archive diagnosis")).to_be_visible()
+            page.get_by_label("Source folder").select_option("Wrapper")
+            page.get_by_label("Package name").fill("Repaired")
+            page.get_by_label("Version", exact=True).fill("2.0")
+            page.get_by_role("button", name="Preview repair").click()
+            expect(page.get_by_role("heading", name="Review repaired package")).to_be_visible()
+            expect(page.get_by_text("Repaired/Mods/file.txt", exact=True)).to_be_visible()
+            expect(page.get_by_text("Other/ignored.txt", exact=True)).to_be_visible()
+            page.get_by_label("I approve this mapping and the exclusions shown above.").check()
+            page.get_by_role("button", name="Create repaired project").click()
+            expect(page.get_by_role("heading", name="Repaired", exact=True)).to_be_visible()
+            expect(
+                page.get_by_text("Repaired package created. Original ZIP unchanged.")
+            ).to_be_visible()
+        finally:
+            browser.close()

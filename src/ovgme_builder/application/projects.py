@@ -17,6 +17,7 @@ from ovgme_builder.domain.merge import MergePreview, validate_mapping
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
+from ovgme_builder.domain.repair import RepairPreview
 from ovgme_builder.domain.revisions import RevisionComparison, RevisionHistory
 from ovgme_builder.domain.upload import UploadFile
 
@@ -56,6 +57,13 @@ class ProjectStorage(Protocol):
         destination_id: UUID,
         staged: Path,
         selected: dict[str, tuple[PayloadEntry, bool]],
+        progress: DeploymentProgress,
+    ) -> None: ...
+    def write_repair(
+        self,
+        destination_id: UUID,
+        staged: Path,
+        selected: dict[str, PayloadEntry],
         progress: DeploymentProgress,
     ) -> None: ...
     def rename_entry(self, payload_id: UUID, path: str, new_name: str) -> None: ...
@@ -182,6 +190,27 @@ class ProjectService:
             progress.commit()
             records.update(updated, revision)
             return updated
+
+    def repair_package(
+        self,
+        staged: Path,
+        preview: RepairPreview,
+        progress: DeploymentProgress,
+        *,
+        destination: DestinationDetails | None = None,
+    ) -> Project:
+        """Publish a new validated project in one transaction; never modify an existing one."""
+        with self._mutation() as records:
+            project = _new_project(preview.plan.metadata, uuid4(), destination)
+            self._storage.write_repair(project.payload_id, staged, preview.selected, progress)
+            actual = self._packages.preview(
+                self._storage.path(project.payload_id), project.metadata
+            )
+            if actual != preview.plan:
+                raise PackageError("Repaired payload differs from the confirmed preview")
+            progress.commit()
+            records.insert(project)
+            return project
 
     def restore_revision(self, project_id: UUID, revision: int, selected: int) -> Project:
         """Publish a new revision referencing the retained payload; never deploy it."""

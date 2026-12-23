@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "forms.html" import token with context %}
+{% block title %}Inspect / repair ZIP{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.home') }}">← Projects</a>
+<h1 class="mt-2">Inspect / repair ZIP</h1>
+<p class="text-body-secondary">Check ZIP integrity and diagnose layout or metadata problems. Repair safe archives by choosing their payload root and generating a new package.</p>
+<div class="card p-3">
+  <form id="repair-stage" data-merge-operation method="post" enctype="multipart/form-data"
+        action="{{ url_for('web.repair_stage', key=key) }}"
+        data-status="{{ url_for('web.repair_status', key=key) }}"
+        data-cancel="{{ url_for('web.repair_cancel', key=key) }}">
+    {{ token() }}
+    <label for="repair-archive" class="form-label">ZIP archive</label>
+    <input id="repair-archive" class="form-control mb-3" type="file" name="archive" accept=".zip" required>
+    <p class="small text-body-secondary">Unsafe entries, corrupted data and unsupported ZIP features are rejected. The original archive is never modified.</p>
+    <button type="submit" class="btn btn-primary">Inspect archive</button>
+    {% include "merge_progress.html" %}
+  </form>
+</div>
+{% endblock %}

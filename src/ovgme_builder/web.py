@@ -35,6 +35,7 @@ from ovgme_builder.application.form_submissions import FormSubmissions, Submissi
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.merge_sessions import MergeSessions
 from ovgme_builder.application.projects import ProjectService
+from ovgme_builder.application.repair_sessions import RepairSessions
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.merge import map_entries
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
@@ -46,8 +47,10 @@ from ovgme_builder.domain.project import (
     ProjectNotFound,
     RevisionConflict,
 )
+from ovgme_builder.domain.repair import metadata_candidates, plan_repair
 from ovgme_builder.domain.upload import UploadFile
 from ovgme_builder.infrastructure.filesystem import copy_exact, hash_file, scan_payload
+from ovgme_builder.infrastructure.repair_archive import inspect_repair
 from ovgme_builder.infrastructure.update_source import stage_files, stage_zip
 
 bp = Blueprint("web", __name__)
@@ -540,6 +543,101 @@ def merge_status(project_id: UUID, key: str) -> Response:
 def merge_cancel(project_id: UUID, key: str) -> Response:
     _merges().cancel(_csrf_token(), project_id, key)
     return _mutation_response(url_for("web.merge", project_id=project_id))
+
+
+_REPAIR_ID = UUID(int=0)
+
+
+def _repairs() -> RepairSessions:
+    return cast(RepairSessions, current_app.extensions["ovgme_repair_sessions"])
+
+
+@bp.get("/repair")
+def repair() -> str:
+    return render_template("repair.html", key=uuid4().hex)
+
+
+@bp.post("/repair/<key>/stage")
+def repair_stage(key: str) -> Response:
+    archive = request.files.get("archive")
+    if archive is None or not archive.filename:
+        raise PackageError("Select a ZIP archive")
+    upload = UploadFile(archive.filename, archive.stream, _stream_size(archive.stream))
+    with _repairs().start(_csrf_token(), _REPAIR_ID, 0, key) as stage:
+        stage.details = inspect_repair(stage.root, upload, _limits(), stage)
+        stage.entries = tuple(sorted(scan_payload(stage.root, _limits()), key=lambda e: e.path))
+    return _mutation_response(url_for("web.repair_mapping", key=key))
+
+
+@bp.get("/repair/<key>/map")
+def repair_mapping(key: str) -> str:
+    stage = _repairs().inspect(_csrf_token(), _REPAIR_ID, key)
+    assert stage.details is not None
+    diagnosis = stage.details
+    previous = stage.preview
+    metadata = previous.plan.metadata if previous else diagnosis.canonical
+    if metadata is None:
+        try:
+            metadata = PackageMetadata(Path(diagnosis.filename).stem, TargetProfile.GENERIC)
+        except PackageError:
+            pass  # User must enter a valid package name.
+    return render_template(
+        "repair_mapping.html",
+        key=key,
+        diagnosis=diagnosis,
+        entries=stage.entries,
+        metadata=metadata,
+        candidates=metadata_candidates(stage.entries),
+        previous=previous,
+    )
+
+
+@bp.post("/repair/<key>/map")
+def repair_map(key: str) -> Response:
+    source = request.form.get("source")
+    if not source:
+        raise PackageError("Choose the archive root explicitly")
+    with _repairs().mapping(_csrf_token(), _REPAIR_ID, key) as stage:
+        stage.phase("Preparing repaired package preview")
+        stage.preview = plan_repair(
+            stage.entries,
+            "" if source == "/" else source,
+            request.form.getlist("exclude"),
+            _metadata(),
+            _limits(),
+            _destination(),
+        )
+    return _mutation_response(url_for("web.repair_review", key=key))
+
+
+@bp.get("/repair/<key>")
+def repair_review(key: str) -> str:
+    _, preview, preview_key = _repairs().review(_csrf_token(), _REPAIR_ID, key)
+    return render_template("repair_review.html", key=key, preview=preview, preview_key=preview_key)
+
+
+@bp.post("/repair/<key>/apply")
+def repair_apply(key: str) -> Response:
+    _confirm("Confirm creation of a new repaired project")
+    with _repairs().apply(
+        _csrf_token(), _REPAIR_ID, key, request.form.get("preview_key", "")
+    ) as stage:
+        assert stage.preview is not None
+        project = _projects().repair_package(
+            stage.root, stage.preview, stage, destination=stage.preview.destination
+        )
+    return _creation_response(project.id, "Repaired package created. Original ZIP unchanged.")
+
+
+@bp.get("/repair/<key>/status")
+def repair_status(key: str) -> Response:
+    return jsonify(_repairs().status(_csrf_token(), _REPAIR_ID, key))
+
+
+@bp.post("/repair/<key>/cancel")
+def repair_cancel(key: str) -> Response:
+    _repairs().cancel(_csrf_token(), _REPAIR_ID, key)
+    return _mutation_response(url_for("web.repair"))
 
 
 @bp.get("/projects/<uuid:project_id>/history")

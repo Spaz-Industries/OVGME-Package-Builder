@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "forms.html" import token with context %}
+{% block title %}Review repaired package{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.repair_mapping', key=key) }}">← Change mapping or metadata</a>
+<h1 class="mt-2">Review repaired package</h1>
+<p class="text-body-secondary">Create a new project from the selected contents. Existing projects, installed files and the source ZIP will remain unchanged.</p>
+<div class="card p-3 mb-3">
+  <h2 class="h5 text-break">{{ preview.plan.metadata.filename }}</h2>
+  <dl>
+    <dt>Source</dt><dd>{{ preview.source or 'Entire archive' }}</dd>
+    <dt>Version</dt><dd>{{ preview.plan.metadata.version or 'Not set' }}</dd>
+    <dt>Target profile</dt><dd>{{ preview.plan.metadata.target.label }}</dd>
+    <dt>Author</dt><dd>{{ preview.plan.metadata.author or 'Not set' }}</dd>
+    <dt>Description</dt><dd class="text-break">{{ preview.plan.metadata.description or 'Not set' }}</dd>
+    <dt>Destination</dt><dd class="text-break">{{ preview.destination.name or 'Not set' }} · {{ preview.destination.root or 'No base directory' }}</dd>
+  </dl>
+  <details open><summary>Validated ZIP structure ({{ preview.plan.archive_names|length }} entries)</summary>
+    <ul class="archive-list">{% for name in preview.plan.archive_names %}<li>{{ name }}</li>{% endfor %}</ul>
+  </details>
+  <details open><summary>Excluded from new package ({{ preview.ignored|length }} entries)</summary>
+    {% if preview.ignored %}<ul class="archive-list">{% for item in preview.ignored %}<li>{{ item.path }}{{ '/' if item.directory }}</li>{% endfor %}</ul>
+    {% else %}<p class="small text-body-secondary">None</p>{% endif %}
+  </details>
+</div>
+<form id="repair-apply" data-merge-operation method="post"
+      action="{{ url_for('web.repair_apply', key=key) }}"
+      data-status="{{ url_for('web.repair_status', key=key) }}"
+      data-cancel="{{ url_for('web.repair_cancel', key=key) }}">
+  {{ token() }}
+  <input type="hidden" name="preview_key" value="{{ preview_key }}">
+  <label class="d-block mb-3"><input type="checkbox" name="confirm" value="yes" class="form-check-input" required> I approve this mapping and the exclusions shown above.</label>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="submit" class="btn btn-primary">Create repaired project</button>
+    <button type="button" class="btn btn-outline-secondary" id="discard-merge">Discard archive</button>
+  </div>
+  {% include "merge_progress.html" %}
+</form>
+{% endblock %}

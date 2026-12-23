@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "forms.html" import token, metadata_fields with context %}
+{% block title %}Archive diagnosis{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.repair') }}">← Inspect another ZIP</a>
+<h1 class="mt-2">Archive diagnosis</h1>
+<p class="text-body-secondary text-break">{{ diagnosis.filename }}</p>
+<div class="alert {{ 'alert-warning' if diagnosis.problem else 'alert-success' }}">
+  <strong>ZIP integrity and safety checks passed.</strong>
+  {% if diagnosis.problem %}<p class="mb-0 mt-2">Not import-compatible: {{ diagnosis.problem }}</p>
+  {% else %}<p class="mb-0 mt-2">The archive is import-compatible. You can still rebuild it with corrected metadata or a different root.</p>{% endif %}
+</div>
+<form id="repair-map" data-merge-operation method="post"
+      action="{{ url_for('web.repair_map', key=key) }}"
+      data-status="{{ url_for('web.repair_status', key=key) }}"
+      data-cancel="{{ url_for('web.repair_cancel', key=key) }}">
+  {{ token() }}
+  <div class="card p-3 mb-3">
+    <h2 class="h5">Payload root</h2>
+    <label for="repair-source" class="form-label">Source folder</label>
+    <select class="form-select" name="source" id="repair-source" required>
+      <option value="" disabled {{ 'selected' if not previous and not diagnosis.canonical }}>Choose a folder or entire archive</option>
+      <option value="/" {{ 'selected' if previous and not previous.source }}>Entire archive</option>
+      {% for item in entries if item.directory %}<option value="{{ item.path }}" {{ 'selected' if (previous and item.path == previous.source) or (not previous and diagnosis.canonical and item.path == diagnosis.canonical.name) }}>{{ item.path }}/</option>{% endfor %}
+    </select>
+    <p class="form-text">The chosen folder becomes the contents of the new package. Entries outside it are excluded and listed in the preview.</p>
+    {% if candidates %}
+    <fieldset class="mb-3"><legend class="h6">Exclude root documentation (optional)</legend>
+      <p class="form-text">If using the entire archive, select original root text files that should not be installed. Enter replacement metadata below.</p>
+      {% for item in candidates %}<label class="d-block text-break"><input type="checkbox" name="exclude" class="form-check-input" value="{{ item.path }}" {{ 'checked' if previous and item.path in previous.excluded }}> {{ item.path }}</label>{% endfor %}
+    </fieldset>
+    {% endif %}
+    <details open><summary>Incoming tree ({{ entries|length }} entries)</summary>
+      <ul class="archive-list">{% for item in entries %}<li>{{ item.path }}{{ '/' if item.directory }}</li>{% endfor %}</ul>
+    </details>
+  </div>
+  <div class="card p-3 mb-3">
+    <h2 class="h5">Correct package metadata</h2>
+    {% if diagnosis.problem %}<p class="text-body-secondary">Enter or correct metadata explicitly. Metadata from a noncanonical archive is not automatically trusted or copied.</p>{% endif %}
+    {{ metadata_fields(metadata, 'repair', previous.destination if previous else none) }}
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <button type="submit" class="btn btn-primary">Preview repair</button>
+    <button type="button" class="btn btn-outline-secondary" id="discard-merge">Discard archive</button>
+  </div>
+  {% include "merge_progress.html" %}
+</form>
+{% endblock %}
