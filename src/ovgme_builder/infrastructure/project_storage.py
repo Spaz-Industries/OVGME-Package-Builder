@@ -5,6 +5,7 @@ from collections.abc import Collection, Sequence
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PayloadEntry
 from ovgme_builder.domain.paths import PackageError, PathIndex, path_parts, validate_component
@@ -14,8 +15,10 @@ from ovgme_builder.infrastructure.filesystem import (
     directory_chain,
     hash_file,
     require_new,
+    safe_stat,
     scan_payload,
 )
+from ovgme_builder.infrastructure.update_source import copy_update
 
 
 class FileProjectStorage:
@@ -50,9 +53,13 @@ class FileProjectStorage:
         self._index(entries)
         return entries
 
-    def digest(self, payload_id: UUID, entry: PayloadEntry) -> str:
+    def digest(
+        self, payload_id: UUID, entry: PayloadEntry, progress: DeploymentProgress = NO_PROGRESS
+    ) -> str:
         return hash_file(
-            self.path(payload_id).joinpath(*path_parts(entry.path)), expected_size=entry.size
+            self.path(payload_id).joinpath(*path_parts(entry.path)),
+            progress,
+            expected_size=entry.size,
         )
 
     def clone(self, source_id: UUID, destination_id: UUID) -> None:
@@ -68,6 +75,37 @@ class FileProjectStorage:
             else:
                 with source.joinpath(*relative).open("rb") as reader, target.open("xb") as writer:
                     copy_exact(reader, writer, entry.size)
+
+    def write_merge(
+        self,
+        source_id: UUID,
+        destination_id: UUID,
+        staged: Path,
+        selected: dict[str, tuple[PayloadEntry, bool]],
+        progress: DeploymentProgress,
+    ) -> None:
+        entries = tuple(
+            PayloadEntry(path, entry.directory, entry.size) for path, (entry, _) in selected.items()
+        )
+        self._index(entries)
+        total = sum(entry.size for entry in entries)
+        self._limits.check_total(total)
+        source = self.path(source_id)
+        self.create(destination_id)
+        destination = self.path(destination_id)
+        progress.phase("Writing new revision", total)
+        for path, (entry, incoming) in sorted(selected.items()):
+            progress.checkpoint()
+            target = destination.joinpath(*path_parts(path))
+            if entry.directory:
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            input_path = (staged if incoming else source).joinpath(*path_parts(entry.path))
+            directory_chain(input_path.parent)
+            if safe_stat(input_path) != (False, entry.size):
+                raise PackageError("Source file changed during merge")
+            with input_path.open("rb") as stream:
+                copy_update(UploadFile(path, stream, entry.size), target, progress)
 
     def add_files(
         self, payload_id: UUID, uploads: Sequence[UploadFile], folders: Sequence[str]

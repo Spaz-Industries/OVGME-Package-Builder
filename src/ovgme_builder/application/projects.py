@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 from ovgme_builder.application.packages import PackageService
 from ovgme_builder.application.revisions import compare_payloads
 from ovgme_builder.domain.comparison import Change, ComparisonRow
+from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
+from ovgme_builder.domain.merge import MergePreview, validate_mapping
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
@@ -41,10 +43,20 @@ class ProjectStorage(Protocol):
     def create(self, payload_id: UUID) -> None: ...
     def path(self, payload_id: UUID) -> Path: ...
     def entries(self, payload_id: UUID) -> tuple[PayloadEntry, ...]: ...
-    def digest(self, payload_id: UUID, entry: PayloadEntry) -> str: ...
+    def digest(
+        self, payload_id: UUID, entry: PayloadEntry, progress: DeploymentProgress = NO_PROGRESS
+    ) -> str: ...
     def clone(self, source_id: UUID, destination_id: UUID) -> None: ...
     def add_files(
         self, payload_id: UUID, uploads: Sequence[UploadFile], folders: Sequence[str]
+    ) -> None: ...
+    def write_merge(
+        self,
+        source_id: UUID,
+        destination_id: UUID,
+        staged: Path,
+        selected: dict[str, tuple[PayloadEntry, bool]],
+        progress: DeploymentProgress,
     ) -> None: ...
     def rename_entry(self, payload_id: UUID, path: str, new_name: str) -> None: ...
     def delete_entry(self, payload_id: UUID, path: str) -> None: ...
@@ -126,6 +138,50 @@ class ProjectService:
                 lambda entry: self._storage.digest(selected.payload_id, entry),
             )
             return RevisionComparison(current, selected, rows)
+
+    def merge_preview(
+        self,
+        project_id: UUID,
+        revision: int,
+        incoming: dict[str, PayloadEntry],
+        digest: Callable[[PayloadEntry], str],
+        max_entries: int,
+        progress: DeploymentProgress = NO_PROGRESS,
+    ) -> MergePreview:
+
+        with self._repository.transaction() as records:
+            current = _checked(records, project_id, revision)
+            entries = self._storage.entries(current.payload_id)
+            validate_mapping(entries, incoming, max_entries)
+            mapped = tuple(replace(entry, path=path) for path, entry in incoming.items())
+            rows = compare_payloads(
+                entries,
+                mapped,
+                lambda entry: self._storage.digest(current.payload_id, entry, progress),
+                lambda entry: digest(incoming[entry.path]),
+            )
+            return MergePreview(entries, incoming, rows)
+
+    def merge_update(
+        self,
+        project_id: UUID,
+        revision: int,
+        staged: Path,
+        selected: dict[str, tuple[PayloadEntry, bool]],
+        version: str,
+        progress: DeploymentProgress,
+    ) -> Project:
+        with self._mutation() as records:
+            current = _checked(records, project_id, revision)
+            metadata = replace(current.metadata, version=version or None)
+            updated = _next_revision(current, metadata=metadata, payload_id=uuid4())
+            self._storage.write_merge(
+                current.payload_id, updated.payload_id, staged, selected, progress
+            )
+            self._packages.preview(self._storage.path(updated.payload_id), metadata)
+            progress.commit()
+            records.update(updated, revision)
+            return updated
 
     def restore_revision(self, project_id: UUID, revision: int, selected: int) -> Project:
         """Publish a new revision referencing the retained payload; never deploy it."""

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "forms.html" import revision with context %}
+{% block title %}Merge update · {{ project.metadata.name }}{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.editor', project_id=project.id) }}">← Open project</a>
+<h1 class="mt-2">Merge update</h1>
+<p class="text-body-secondary">{{ project.metadata.name }} · Revision {{ project.revision }}</p>
+<form id="merge-stage" data-merge-operation method="post" enctype="multipart/form-data"
+      action="{{ url_for('web.merge_stage', project_id=project.id, key=key) }}"
+      data-status="{{ url_for('web.merge_status', project_id=project.id, key=key) }}"
+      data-cancel="{{ url_for('web.merge_cancel', project_id=project.id, key=key) }}">
+  {{ revision(project) }}
+  <div class="card p-3 mb-3">
+    <h2 class="h5">Update source</h2>
+    <label class="form-label" for="merge-mode">Source type</label>
+    <select class="form-select mb-3" id="merge-mode" name="mode">
+      <option value="zip">Ordinary ZIP archive</option><option value="files">Files or folder</option>
+    </select>
+    <div class="d-flex flex-wrap gap-2">
+      <button type="button" class="btn btn-outline-secondary" id="merge-pick">Choose files</button>
+      <button type="button" class="btn btn-outline-secondary" id="merge-folder">Choose folder</button>
+      <input type="file" multiple id="merge-files" hidden>
+      <input type="file" multiple webkitdirectory id="merge-folders" hidden>
+    </div>
+    <div class="drop-zone mt-3" id="merge-drop">Drop a ZIP, files or folders here</div>
+    <p class="mt-2 mb-0" id="merge-selection" role="status">No update selected</p>
+  </div>
+  <button class="btn btn-primary" type="submit">Load update</button>
+  {% include "merge_progress.html" %}
+</form>
+<noscript><p class="alert alert-warning">Enable JavaScript to select and review updates.</p></noscript>
+{% endblock %}

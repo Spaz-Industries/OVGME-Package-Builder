@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "forms.html" import token with context %}
+{% block title %}Map update · {{ project.metadata.name }}{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.editor', project_id=project.id) }}">← Open project</a>
+<h1 class="mt-2">Map update paths</h1>
+<p class="text-body-secondary">{{ project.metadata.name }} · Revision {{ project.revision }}</p>
+<form id="merge-map" data-merge-operation method="post"
+      action="{{ url_for('web.merge_map', project_id=project.id, key=key) }}"
+      data-status="{{ url_for('web.merge_status', project_id=project.id, key=key) }}"
+      data-cancel="{{ url_for('web.merge_cancel', project_id=project.id, key=key) }}">
+  {{ token() }}
+  <div class="card p-3 mb-3">
+    <label class="form-label" for="merge-source">Source folder</label>
+    <select class="form-select" id="merge-source" name="source">
+      <option value="">Entire update</option>
+      {% for item in entries if item.directory %}<option value="{{ item.path }}">{{ item.path }}/</option>{% endfor %}
+    </select>
+    <div class="form-text mb-3">Select a folder to strip its wrapper and ignore entries outside it.</div>
+    <label class="form-label" for="merge-destination">Destination folder (optional)</label>
+    <input class="form-control" id="merge-destination" name="destination" placeholder="e.g. Mods/aircraft">
+    <div class="form-text">Leave blank to merge into the package root. Paths are relative to the package, not your installed application.</div>
+    <details open class="mt-3"><summary>Incoming tree ({{ entries|length }} entries)</summary>
+      <ul class="archive-list">{% for item in entries %}<li>{{ item.path }}{{ '/' if item.directory }}</li>{% endfor %}</ul>
+    </details>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <button class="btn btn-primary" type="submit">Review update</button>
+    <button class="btn btn-outline-secondary" type="button" id="discard-merge">Discard update</button>
+  </div>
+  {% include "merge_progress.html" %}
+</form>
+{% endblock %}

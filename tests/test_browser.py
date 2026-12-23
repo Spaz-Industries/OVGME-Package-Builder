@@ -507,3 +507,46 @@ def test_revision_history_restores_new_revision(live_url: str) -> None:
             expect(page.get_by_role("link", name="Compare / restore")).to_have_count(2)
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_merge_update_workflow(live_url: str, tmp_path: Path) -> None:
+    from zipfile import ZipFile
+
+    hotfix = tmp_path / "hotfix.zip"
+    with ZipFile(hotfix, "w") as archive:
+        archive.writestr("Wrapper/change.txt", b"new")
+        archive.writestr("Wrapper/added.txt", b"added")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("button", name="+ New project").click()
+            dialog = page.get_by_role("dialog", name="Create project")
+            dialog.get_by_label("Package name").fill("Merge Demo")
+            dialog.get_by_role("button", name="Create project").click()
+            expect(page.get_by_role("heading", name="Merge Demo")).to_be_visible()
+            page.locator("#file-picker").set_input_files(
+                {"name": "change.txt", "mimeType": "text/plain", "buffer": b"old"}
+            )
+            expect(page.get_by_text("Revision 2", exact=True)).to_be_visible()
+            page.get_by_role("link", name="Merge update").click()
+            page.locator("#merge-files").set_input_files(str(hotfix))
+            page.get_by_role("button", name="Load update").click()
+            expect(page.get_by_role("heading", name="Map update paths")).to_be_visible()
+            page.get_by_label("Source folder", exact=True).select_option("Wrapper")
+            page.get_by_role("button", name="Review update").click()
+            expect(page.get_by_role("heading", name="Review update")).to_be_visible()
+            page.get_by_role("checkbox", name="Replace (otherwise keep)").check()
+            page.get_by_label("Version of merged package").fill("2.0")
+            page.get_by_role("button", name="Publish merged revision").click()
+            expect(
+                page.get_by_text("Update merged as a new revision. Nothing was deployed.")
+            ).to_be_visible()
+            expect(page.get_by_text("Revision 3", exact=True)).to_be_visible()
+            expect(page.get_by_label("Version", exact=True)).to_have_value("2.0")
+        finally:
+            browser.close()

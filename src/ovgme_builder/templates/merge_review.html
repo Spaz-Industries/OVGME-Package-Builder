@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "forms.html" import token with context %}
+{% block title %}Review merge · {{ project.metadata.name }}{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.editor', project_id=project.id) }}">← Open project</a>
+<h1 class="mt-2">Review update</h1>
+<p class="text-body-secondary">{{ project.metadata.name }} · Revision {{ project.revision }} → {{ project.revision + 1 }}</p>
+<p><a href="{{ url_for('web.merge_mapping', project_id=project.id, key=key) }}">Change path mapping</a></p>
+<p>New files are added automatically. Existing files are kept unless you select Replace or Remove. Identical content is detected by size and SHA-256. Nothing is deployed.</p>
+<form method="post" data-merge-operation id="merge-apply"
+      action="{{ url_for('web.merge_apply', project_id=project.id, key=key) }}"
+      data-status="{{ url_for('web.merge_status', project_id=project.id, key=key) }}"
+      data-cancel="{{ url_for('web.merge_cancel', project_id=project.id, key=key) }}">
+  {{ token() }}
+  <input type="hidden" name="confirm" value="yes">
+  <input type="hidden" name="preview_key" value="{{ preview_key }}">
+  <div class="mb-3">
+    <label for="merge-version" class="form-label">Version of merged package</label>
+    <textarea class="form-control" name="version" id="merge-version" rows="1">{{ project.metadata.version or '' }}</textarea>
+  </div>
+  <button class="btn btn-sm btn-outline-secondary mb-2" type="button" id="replace-all">Select all replacements</button>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead><tr><th>Final package path</th><th>Comparison</th><th>Decision</th></tr></thead>
+      <tbody>
+      {% for row in preview.rows %}
+      <tr>
+        <td class="text-break">{{ row.path }}</td>
+        <td>{{ {'add':'New','changed':'Changed','identical':'Identical','remove':'Not in update'}[row.change.value] }}</td>
+        <td>
+          {% if row.change.value == 'changed' %}
+          <label><input class="form-check-input" type="checkbox" name="replace" value="{{ row.path }}"> Replace (otherwise keep)</label>
+          {% elif row.change.value == 'remove' and row.path in removable %}
+          <label><input class="form-check-input" type="checkbox" name="remove" value="{{ row.path }}"> Remove (otherwise keep)</label>
+          {% elif row.change.value == 'add' %}Add
+          {% else %}Keep{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <details class="mb-3" open><summary>Final package tree <span id="merge-count"></span></summary>
+    <ul class="archive-list" id="merge-tree">{% for row in preview.rows %}<li data-path="{{ row.path }}">{{ row.path }}</li>{% endfor %}</ul>
+  </details>
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn btn-primary" type="submit">Publish merged revision</button>
+    <button class="btn btn-outline-secondary" type="button" id="discard-merge">Discard update</button>
+  </div>
+  {% include "merge_progress.html" %}
+</form>
+{% endblock %}

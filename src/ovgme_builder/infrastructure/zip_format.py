@@ -181,11 +181,10 @@ class _Member:
     info: ZipInfo
 
 
-def _validated_members(archive: ZipFile, limits: ArchiveLimits) -> tuple[str, list[_Member]]:
-    """Validate the complete manifest before choosing its sole top-level directory."""
+def validated_members(archive: ZipFile, limits: ArchiveLimits) -> list[_Member]:
+    """Validate the complete manifest independently of any package root."""
     index = PathIndex(limits.max_entries)
     members: list[_Member] = []
-    roots: set[str] = set()
     total = 0
     for info in archive.infolist():
         directory = _check_info(info, limits)
@@ -196,9 +195,13 @@ def _validated_members(archive: ZipFile, limits: ArchiveLimits) -> tuple[str, li
         if directory:
             with archive.open(info) as stream:
                 copy_exact(stream, io.BytesIO(), 0)
-        if directory or "/" in path:
-            roots.add(path.split("/", 1)[0])
         members.append(_Member(path, directory, info))
+    return members
+
+
+def _validated_members(archive: ZipFile, limits: ArchiveLimits) -> tuple[str, list[_Member]]:
+    members = validated_members(archive, limits)
+    roots = {m.path.split("/", 1)[0] for m in members if m.directory or "/" in m.path}
     if len(roots) != 1:
         raise PackageError("Archive must contain exactly one installable root folder.")
     return next(iter(roots)), members

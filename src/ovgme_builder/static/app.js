@@ -872,3 +872,165 @@ function initComparison(panel) {
   dialog.addEventListener("close", () => { if (!dialog.open && submit) { submit.disabled = true; token.value = ""; } });
 }
 document.querySelectorAll("[data-comparison-url]").forEach(initComparison);
+
+/* Merge updates use a private stage, with a server-side cancellation checkpoint. */
+function initMerge(form) {
+  const stage = form.id === "merge-stage";
+  const applying = form.id === "merge-apply";
+  const submit = form.querySelector('[type="submit"]');
+  const container = form.querySelector("[data-merge-progress]");
+  const meter = container.querySelector("progress");
+  const label = container.querySelector("[data-merge-label]");
+  const cancel = container.querySelector("[data-merge-cancel]");
+  const error = form.querySelector("[data-merge-error]");
+  let batch = {files: [], folders: []};
+  let busy = false;
+  let xhr;
+  let timer;
+  let uploading = false;
+  let cancelRequested = false;
+  const headers = {"Accept": "application/json", "X-CSRF-Token": csrf};
+
+  async function discard() {
+    const response = await fetch(form.dataset.cancel, {method: "POST", headers});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Unable to cancel update.");
+    return result.url;
+  }
+
+  async function poll() {
+    try {
+      const response = await fetch(form.dataset.status, {headers});
+      if (!response.ok || !busy || uploading) return;
+      const result = await response.json();
+      label.textContent = result.phase;
+      if (result.total > 0) meter.value = Math.min(100, result.done * 100 / result.total);
+      else meter.removeAttribute("value");
+      cancel.disabled = !result.cancelable || cancelRequested;
+    } catch { /* The operation response reports failures. */ }
+  }
+
+  if (stage) {
+    const mode = byId("merge-mode");
+    const files = byId("merge-files");
+    const folders = byId("merge-folders");
+    function choose(next, kind) {
+      batch = next;
+      mode.value = kind;
+      byId("merge-selection").textContent = batch.files.length + " files · " +
+        batch.folders.length + " folders" +
+        (batch.files.length === 1 ? " · " + batch.files[0].path : "");
+    }
+    byId("merge-pick").onclick = () => files.click();
+    byId("merge-folder").onclick = () => folders.click();
+    files.onchange = () => choose({files: Array.from(files.files).map(file => ({
+      file, path: file.name
+    })), folders: []}, files.files.length === 1 && files.files[0].name.toLowerCase().endsWith(".zip") ? "zip" : "files");
+    folders.onchange = () => choose({files: Array.from(folders.files).map(file => ({
+      file, path: file.webkitRelativePath
+    })), folders: []}, "files");
+    const zone = byId("merge-drop");
+    zone.ondragover = event => { event.preventDefault(); };
+    zone.ondrop = async event => {
+      event.preventDefault();
+      if (busy) return;
+      try {
+        const next = await dropBatch(event.dataTransfer);
+        choose(next, next.files.length === 1 && !next.folders.length &&
+          next.files[0].path.toLowerCase().endsWith(".zip") ? "zip" : "files");
+      } catch { error.textContent = "Unable to read the dropped update."; }
+    };
+  } else if (applying) {
+    const replacements = Array.from(form.querySelectorAll('[name="replace"]'));
+    const removals = Array.from(form.querySelectorAll('[name="remove"]'));
+    const treeRows = new Map(Array.from(byId("merge-tree").children).map(row => [row.dataset.path, row]));
+    function refreshTree() {
+      for (const checkbox of removals) treeRows.get(checkbox.value).hidden = checkbox.checked;
+      byId("merge-count").textContent = "(" + (treeRows.size -
+        removals.filter(box => box.checked).length) + " entries)";
+    }
+    removals.forEach(box => box.onchange = refreshTree);
+    refreshTree();
+    byId("replace-all").onclick = () => {
+      const checked = replacements.some(box => !box.checked);
+      replacements.forEach(box => { box.checked = checked; });
+      byId("replace-all").textContent = checked ? "Keep all changed files" : "Select all replacements";
+    };
+  }
+  if (!stage) {
+    byId("discard-merge").onclick = async () => {
+      if (busy) return;
+      try { window.location.assign(await discard()); }
+      catch (problem) { error.textContent = problem.message; }
+    };
+  }
+
+  cancel.onclick = async () => {
+    if (uploading) { xhr.abort(); return; }
+    cancelRequested = true;
+    cancel.disabled = true;
+    try { await discard(); label.textContent = "Canceling…"; }
+    catch (problem) { error.textContent = problem.message; cancelRequested = false; }
+  };
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (busy) return;
+    if (stage && !batch.files.length && !batch.folders.length) {
+      error.textContent = "Choose an update first.";
+      return;
+    }
+    const data = new FormData(form);
+    if (stage) {
+      batch.files.forEach(({file, path}) => { data.append("files", file); data.append("paths", path); });
+      batch.folders.forEach(path => data.append("folders", path));
+    }
+    busy = true;
+    cancelRequested = false;
+    for (const control of form.querySelectorAll("input, textarea, select, button")) control.disabled = true;
+    submit.classList.add("disabled");
+    container.hidden = false;
+    cancel.disabled = false;
+    error.textContent = "";
+    meter.removeAttribute("value");
+    label.textContent = stage ? "Uploading…" : applying ? "Writing new revision…" : "Comparing files…";
+    xhr = new XMLHttpRequest();
+    xhr.open("POST", form.action);
+    xhr.responseType = "json";
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    uploading = stage;
+    if (stage) {
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) meter.value = event.loaded / event.total * 100;
+      };
+      xhr.upload.onload = () => {
+        uploading = false;
+        meter.removeAttribute("value");
+        label.textContent = "Validating update…";
+      };
+    }
+    timer = setInterval(poll, 350);
+    function finish(message) {
+      clearInterval(timer);
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.url) {
+        window.location.assign(xhr.response.url);
+        return;
+      }
+      busy = false;
+      uploading = false;
+      container.hidden = true;
+      error.textContent = message;
+      for (const control of form.querySelectorAll("input, textarea, select, button")) control.disabled = false;
+      submit.classList.remove("disabled");
+      if (applying) {
+        submit.disabled = true;
+        byId("discard-merge").disabled = true;
+        error.textContent += " Return to the project and start a new review.";
+      }
+    }
+    xhr.onload = () => finish(xhr.response?.error || "Update could not be completed.");
+    xhr.onerror = () => finish("Connection interrupted. Check the project before retrying.");
+    xhr.onabort = () => finish("Upload canceled. No revision was published.");
+    xhr.send(data);
+  });
+}
+document.querySelectorAll("[data-merge-operation]").forEach(initMerge);
