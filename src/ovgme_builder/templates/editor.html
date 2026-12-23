@@ -9,6 +9,7 @@
       <a class="back-link small" href="{{ url_for('web.home') }}">← All projects</a>
       <a class="back-link small" href="{{ url_for('web.history', project_id=project.id) }}">Revision history</a>
       <a class="back-link small" href="{{ url_for('web.merge', project_id=project.id) }}">Merge update</a>
+      <a class="back-link small" href="{{ url_for('web.template_save_page', project_id=project.id, revision=project.revision) }}">Save as template</a>
     </nav>
     <h1>{{ project.metadata.name }}</h1>
     <div class="editor-meta"><span class="destination-label">{{ project.destination_label }}</span><span class="meta-divider"></span><span>Revision {{ project.revision }}</span><span class="meta-divider"></span><span>{{ file_count }} file{{ 's' if file_count != 1 else '' }}</span><span class="meta-divider"></span><span id="total-size" data-bytes="{{ total_bytes }}"></span></div>

@@ -18,9 +18,10 @@ from ovgme_builder.domain.project import (
     ProjectNotFound,
     RevisionConflict,
 )
+from ovgme_builder.domain.templates import PackageTemplate, TemplateNotFound, TemplateSummary
 from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 _TARGET_VALUES = ", ".join(f"'{profile.value}'" for profile in TargetProfile)
 _CREATE_PROJECTS = f"""
 CREATE TABLE projects (
@@ -64,6 +65,19 @@ def _create_revisions(connection: sqlite3.Connection) -> None:
     )
 
 
+def _create_templates(connection: sqlite3.Connection) -> None:
+    connection.execute(f"""CREATE TABLE package_templates (
+        id TEXT PRIMARY KEY NOT NULL,
+        label TEXT NOT NULL,
+        name TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ({_TARGET_VALUES})),
+        version TEXT, description TEXT, author TEXT,
+        folders TEXT NOT NULL,
+        folder_count INTEGER NOT NULL CHECK (folder_count >= 0),
+        created_at TEXT NOT NULL
+    )""")
+
+
 def _create_workspace(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     connection.execute("""CREATE TABLE deployments (
@@ -94,16 +108,16 @@ def _deployment(row: sqlite3.Row) -> Deployment:
     )
 
 
+def _metadata(row: sqlite3.Row) -> PackageMetadata:
+    return PackageMetadata(
+        row["name"], TargetProfile(row["target"]), row["version"], row["description"], row["author"]
+    )
+
+
 def _from_row(row: sqlite3.Row) -> Project:
     return Project(
         UUID(row["id"]),
-        PackageMetadata(
-            row["name"],
-            TargetProfile(row["target"]),
-            row["version"],
-            row["description"],
-            row["author"],
-        ),
+        _metadata(row),
         datetime.fromisoformat(row["created_at"]),
         datetime.fromisoformat(row["updated_at"]),
         row["revision"],
@@ -213,6 +227,70 @@ class SQLiteProjectRecords:
 
         self._record_revision(project)
 
+    def list_templates(self, offset: int, limit: int) -> tuple[TemplateSummary, ...]:
+        rows = self._db.execute(
+            "SELECT id,label,name,target,version,folder_count,created_at FROM package_templates "
+            "ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        return tuple(
+            TemplateSummary(
+                UUID(row["id"]),
+                row["label"],
+                row["name"],
+                TargetProfile(row["target"]),
+                row["version"],
+                row["folder_count"],
+                datetime.fromisoformat(row["created_at"]),
+            )
+            for row in rows
+        )
+
+    def template(self, template_id: UUID) -> PackageTemplate:
+        row = self._db.execute(
+            "SELECT * FROM package_templates WHERE id=?", (template_id.hex,)
+        ).fetchone()
+        if row is None:
+            raise TemplateNotFound("Template does not exist")
+        try:
+            folders = json.loads(row["folders"])
+        except (ValueError, TypeError) as error:
+            raise PackageError("Invalid saved template folder data") from error
+        if not isinstance(folders, list) or not all(isinstance(path, str) for path in folders):
+            raise PackageError("Invalid saved template folder data")
+        if len(folders) != row["folder_count"]:
+            raise PackageError("Invalid saved template folder count")
+        return PackageTemplate(
+            UUID(row["id"]),
+            row["label"],
+            _metadata(row),
+            tuple(folders),
+            datetime.fromisoformat(row["created_at"]),
+        )
+
+    def insert_template(self, template: PackageTemplate) -> None:
+        metadata = template.metadata
+        self._db.execute(
+            "INSERT INTO package_templates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                template.id.hex,
+                template.label,
+                metadata.name,
+                metadata.target.value,
+                metadata.version,
+                metadata.description,
+                metadata.author,
+                json.dumps(template.folders),
+                len(template.folders),
+                template.created_at.isoformat(),
+            ),
+        )
+
+    def delete_template(self, template_id: UUID) -> None:
+        result = self._db.execute("DELETE FROM package_templates WHERE id=?", (template_id.hex,))
+        if result.rowcount != 1:
+            raise TemplateNotFound("Template does not exist")
+
     def list_deployments(self) -> tuple[Deployment, ...]:
         return tuple(_deployment(row) for row in self._db.execute("SELECT * FROM deployments"))
 
@@ -278,16 +356,17 @@ class SQLiteProjectRepository:
                 connection.execute(_CREATE_PROJECTS)
                 _create_workspace(connection)
                 _create_revisions(connection)
-                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
             elif version in (1, 2, 3):
                 if version == 1:
                     _migrate_v1(connection)
                 if version in (1, 2):
                     _create_workspace(connection)
                 _create_revisions(connection)
-                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-            elif version != _SCHEMA_VERSION:
+            elif version not in (4, _SCHEMA_VERSION):
                 raise PackageError(f"Unsupported project database schema version: {version}")
+            if version < _SCHEMA_VERSION:
+                _create_templates(connection)
+                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:

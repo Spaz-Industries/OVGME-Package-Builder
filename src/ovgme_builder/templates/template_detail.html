@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "forms.html" import token, metadata_fields, submission, submission_progress with context %}
+{% block title %}Use template{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.template_library') }}">← Templates</a>
+<h1 class="mt-2 text-break">{{ template.label }}</h1>
+<p class="text-body-secondary">Create an independent project. Edit the defaults below and choose a deployment destination if needed.</p>
+<form class="card p-3 mb-3" method="post" action="{{ url_for('web.template_instantiate', template_id=template.id) }}" data-once-form data-working="Creating project…">
+  {{ token() }}{{ submission(url_for('web.template_instantiate', template_id=template.id)) }}
+  {{ metadata_fields(template.metadata, 'instance') }}
+  <details open class="mb-3">
+    <summary>Folder skeleton ({{ template.folders|length }} folders)</summary>
+    {% if template.folders %}<ul class="archive-list">{% for folder in template.folders %}<li>{{ folder }}/</li>{% endfor %}</ul>
+    {% else %}<p class="small text-body-secondary">No folders saved.</p>{% endif %}
+  </details>
+  <p class="small text-body-secondary">Add your own files in the editor before exporting or deploying. Creating a project does not change the template.</p>
+  <button class="btn btn-primary align-self-start" type="submit">Create project from template</button>
+  {{ submission_progress() }}
+</form>
+<form class="card p-3" method="post" action="{{ url_for('web.template_delete', template_id=template.id) }}">
+  {{ token() }}
+  <h2 class="h5">Delete template</h2>
+  <label class="mb-3"><input class="form-check-input" type="checkbox" name="confirm" value="yes" required> Delete this template permanently. Projects created from it will remain.</label>
+  <button class="btn btn-outline-danger align-self-start" type="submit">Delete template</button>
+</form>
+{% endblock %}

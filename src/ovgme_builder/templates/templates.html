@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Package templates{% endblock %}
+{% block content %}
+<section class="dashboard-heading">
+  <div>
+    <a class="back-link small" href="{{ url_for('web.home') }}">← Projects</a>
+    <h1 class="mt-2">Package templates</h1>
+    <p class="text-body-secondary mb-0">Reuse package properties and empty folder structures across independent projects.</p>
+  </div>
+  <a class="btn btn-primary" href="{{ url_for('web.template_new') }}">+ New template</a>
+</section>
+{% if page.items %}
+<div class="project-grid">
+  {% for item in page.items %}
+  <article class="project-card">
+    <div class="d-flex align-items-start gap-3">
+      <div class="flex-grow-1 min-width-0">
+        <a class="project-name" href="{{ url_for('web.template_detail', template_id=item.id) }}">{{ item.label }}</a>
+        <div class="text-body-secondary small text-break">{{ item.name }} · {{ item.target.label }}</div>
+      </div>
+      {% if item.version %}<span class="version-tag">{{ item.version }}</span>{% endif %}
+    </div>
+    <div class="text-body-secondary small mt-2">{{ item.folder_count }} folders · Metadata only, no mod files</div>
+    <div class="project-card-footer">
+      <time class="small text-body-secondary" datetime="{{ item.created_at.isoformat() }}" data-local-date>{{ item.created_at.strftime('%b %d, %Y') }} UTC</time>
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.template_detail', template_id=item.id) }}">Use template</a>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card p-4">
+  <h2 class="h5">No templates on this page</h2>
+  <p class="mb-0 text-body-secondary">Create a template here, or choose Save as template in an existing project or its revision history.</p>
+</div>
+{% endif %}
+<div class="d-flex gap-2 mt-3">
+  {% if offset > 0 %}<a class="btn btn-outline-secondary" href="{{ url_for('web.template_library', offset=[offset-50,0]|max) }}">Previous</a>{% endif %}
+  {% if page.has_more %}<a class="btn btn-outline-secondary" href="{{ url_for('web.template_library', offset=offset+50) }}">Next</a>{% endif %}
+</div>
+{% endblock %}

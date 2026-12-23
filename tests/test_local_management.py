@@ -410,6 +410,7 @@ def test_v2_upgrade_preserves_existing_project(tmp_path: Path) -> None:
     projects = create_project_service(tmp_path)
     project = projects.create(META)
     with connect(tmp_path / "projects.sqlite3") as db:
+        db.execute("DROP TABLE package_templates")
         db.execute("DROP TABLE project_revisions")
         db.execute("DROP TABLE deployments")
         db.execute("DROP TABLE settings")
@@ -561,6 +562,7 @@ def test_restore_revision_keeps_deployment_and_original_backup(workspace: Worksp
     assert deploy.list()[installed.id] == record
     # Existing deployment survives schema 3 migration as well.
     with connect(private / "projects.sqlite3") as db:
+        db.execute("DROP TABLE package_templates")
         db.execute("DROP TABLE project_revisions")
         db.execute("PRAGMA user_version = 3")
     app = create_app({"PROJECT_DATA_ROOT": private, "TESTING": True})

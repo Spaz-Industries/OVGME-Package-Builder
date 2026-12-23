@@ -136,10 +136,10 @@ for exported ZIPs. Keep separate projects for separate roots.
 - Direct filesystem deployment and library browsing are local-only features. Do not
   expose the development server or run it with elevated privileges.
 
-**Upgrading existing projects:** SQLite schema v1, v2 or v3 is automatically migrated to v4
+**Upgrading existing projects:** SQLite schema v1, v2, v3 or v4 is automatically migrated to v5
 on startup. Legacy DCS profile IDs, project IDs, revisions and payloads are preserved.
 Back up the entire application data root while the app is stopped before upgrading.
-Older builds cannot open the v4 database. Never delete the private workspace while mods
+Older builds cannot open the v5 database. Never delete the private workspace while mods
 are deployed; it contains the original-file backups.
 
 Bootstrap 5.3.8 CSS is bundled locally with its MIT license; the editor needs no
@@ -247,6 +247,35 @@ repair workflow retains one private stage per local server, expiring idle
 stages on subsequent access after an hour. Large archives need free disk space
 for temporary ZIP/extracted data and the resulting project snapshot; all
 existing classic ZIP size and entry limits remain in effect.
+
+## Reusable package templates (Phase 5D)
+
+Use **Templates** on the Projects dashboard to create a reusable template from
+scratch. Enter package metadata defaults and optional relative folder paths
+(one per line, with forward slashes); implicit parent folders are included
+automatically. Alternatively, choose **Save as template** in the project editor
+or beside a revision in Revision history, and choose whether to include its
+folder skeleton. A template is an independent record, not a shared project or
+payload snapshot. Version, author, description, package name and target profile
+are saved as defaults, but mod file contents, destination names/base directories,
+installed state and backups are never copied to a template.
+
+Select **Use template** in the library, review the folder skeleton, edit the
+defaults and optionally choose a destination for the new project. **Create project
+from template** publishes a new empty draft with its own revision history and
+private folders. Upload files before exporting or deploying. Every created
+project is independent of the template and other projects. One-shot submission
+tokens prevent duplicate creation from repeated clicks. A template remains
+usable after the source project is renamed or deleted. To update a saved
+template, create a new one from the desired settings or revision; delete
+unneeded templates only after confirming. Deleting a template never deletes
+projects created from it.
+
+Templates live in the existing project SQLite database (schema v5); migration
+preserves existing projects, deployments, and revision history. The library
+is paginated; folder skeletons, metadata, and the resulting draft are checked
+against existing package path and resource limits. Templates do not require
+copies of large mod files.
 
 ## Quality gates
 
