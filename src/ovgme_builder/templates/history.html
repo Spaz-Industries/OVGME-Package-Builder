@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Revision history · {{ project.metadata.name }}{% endblock %}
+{% block content %}
+<section class="dashboard-heading">
+  <div>
+    <a class="back-link small" href="{{ url_for('web.editor', project_id=project.id) }}">← Open project</a>
+    <h1>Revision history</h1>
+    <p class="text-body-secondary">{{ project.metadata.name }} · Current revision {{ project.revision }}</p>
+  </div>
+</section>
+<p class="text-body-secondary">Retained snapshots since history was enabled. Restoring a revision creates a new revision; installed files and current destination settings remain unchanged.</p>
+<div class="table-responsive">
+  <table class="table table-hover align-middle">
+    <thead><tr><th>Revision</th><th>Package</th><th>Version</th><th>Saved (UTC)</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for item in history.revisions %}
+      <tr>
+        <td>{{ item.revision }} {% if item.revision == project.revision %}<span class="badge text-bg-success">Current</span>{% endif %}</td>
+        <td>{{ item.metadata.name }}</td><td>{{ item.metadata.version or '—' }}</td>
+        <td><time datetime="{{ item.updated_at.isoformat() }}">{{ item.updated_at.strftime('%Y-%m-%d %H:%M:%S') }}</time></td>
+        <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.review_revision', project_id=project.id, revision=item.revision) }}">{{ 'View' if item.revision == project.revision else 'Compare / restore' }}</a></td>
+      </tr>
+      {% else %}<tr><td colspan="5">No revisions on this page.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="d-flex gap-2">
+  {% if offset > 0 %}<a class="btn btn-outline-secondary" href="{{ url_for('web.history', project_id=project.id, offset=[offset-50,0]|max) }}">Previous</a>{% endif %}
+  {% if history.has_more %}<a class="btn btn-outline-secondary" href="{{ url_for('web.history', project_id=project.id, offset=offset+50) }}">Next</a>{% endif %}
+</div>
+{% endblock %}

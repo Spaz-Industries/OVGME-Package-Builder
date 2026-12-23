@@ -12,6 +12,7 @@ from ovgme_builder.domain.upload import UploadFile
 from ovgme_builder.infrastructure.filesystem import (
     copy_exact,
     directory_chain,
+    hash_file,
     require_new,
     scan_payload,
 )
@@ -48,6 +49,11 @@ class FileProjectStorage:
         )
         self._index(entries)
         return entries
+
+    def digest(self, payload_id: UUID, entry: PayloadEntry) -> str:
+        return hash_file(
+            self.path(payload_id).joinpath(*path_parts(entry.path)), expected_size=entry.size
+        )
 
     def clone(self, source_id: UUID, destination_id: UUID) -> None:
         source = self.path(source_id)

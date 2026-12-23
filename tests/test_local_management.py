@@ -410,6 +410,7 @@ def test_v2_upgrade_preserves_existing_project(tmp_path: Path) -> None:
     projects = create_project_service(tmp_path)
     project = projects.create(META)
     with connect(tmp_path / "projects.sqlite3") as db:
+        db.execute("DROP TABLE project_revisions")
         db.execute("DROP TABLE deployments")
         db.execute("DROP TABLE settings")
         db.execute("PRAGMA user_version = 2")
@@ -543,3 +544,28 @@ def test_legacy_batch_import_renamed_and_descriptive_versions(workspace: Workspa
     for project in projects.list():
         assert projects.entries(project.id)[-1].path == "UnitPayloads/test.lua"
     assert all(path.read_bytes() == original for path, original in originals.items())
+
+
+def test_restore_revision_keeps_deployment_and_original_backup(workspace: Workspace) -> None:
+    private, root, projects, deploy, _ = workspace
+    (root / "Mods").mkdir()
+    original = root / "Mods/original.txt"
+    original.write_bytes(b"original")
+    installed = project_with_files(projects, root)
+    deploy.deploy(installed.id, installed.revision)
+    record = deploy.list()[installed.id]
+    restored = projects.restore_revision(installed.id, installed.revision, 1)
+    assert restored.revision == installed.revision + 1
+    assert projects.entries(restored.id) == ()
+    assert original.read_bytes() == b"mod"
+    assert deploy.list()[installed.id] == record
+    # Existing deployment survives schema 3 migration as well.
+    with connect(private / "projects.sqlite3") as db:
+        db.execute("DROP TABLE project_revisions")
+        db.execute("PRAGMA user_version = 3")
+    app = create_app({"PROJECT_DATA_ROOT": private, "TESTING": True})
+    service = cast(DeploymentService, app.extensions["ovgme_deployments"])
+    assert service.list()[installed.id] == record
+    service.remove(installed.id, record.id)
+    assert original.read_bytes() == b"original"
+    assert not (root / "Mods/new.txt").exists()

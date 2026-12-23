@@ -1,11 +1,13 @@
 """Controlled-storage filesystem primitives; never follow untrusted links."""
 
+import hashlib
 import io
 import stat
 from collections.abc import Buffer, Iterator
 from pathlib import Path
 from typing import IO
 
+from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PayloadEntry
 from ovgme_builder.domain.paths import PackageError
@@ -65,6 +67,23 @@ def iter_exact(source: IO[bytes], expected: int) -> Iterator[bytes]:
         remaining -= len(chunk)
     if source.read(1):
         raise PackageError("Entry exceeds declared size or source changed while reading")
+
+
+def hash_file(
+    path: Path, progress: DeploymentProgress = NO_PROGRESS, *, expected_size: int | None = None
+) -> str:
+    directory_chain(path.parent)
+    is_directory, size = safe_stat(path)
+    if is_directory:
+        raise PackageError(f"Expected a regular file: {path.name}")
+    if expected_size is not None and size != expected_size:
+        raise PackageError(f"File changed while reviewing: {path.name}")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter_exact(stream, size):
+            progress.checkpoint()
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def copy_exact(source: IO[bytes], sink: IO[bytes], expected: int) -> None:

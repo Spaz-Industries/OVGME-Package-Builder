@@ -1,6 +1,5 @@
 """Journaled local file replacement. Never execute, follow links, or erase foreign files."""
 
-import hashlib
 import os
 import shutil
 from dataclasses import dataclass, field
@@ -27,6 +26,7 @@ from ovgme_builder.infrastructure.filesystem import (
     iter_exact,
     safe_stat,
 )
+from ovgme_builder.infrastructure.filesystem import hash_file as _hash
 from ovgme_builder.infrastructure.local_paths import directory, key
 
 
@@ -63,23 +63,6 @@ def _existing(root: Path, relative: str) -> tuple[bool, int] | None:
         if position < len(parts) - 1 and not info[0]:
             raise PackageError(f"Destination parent is a file: {relative}")
     return safe_stat(path)
-
-
-def _hash(
-    path: Path, progress: DeploymentProgress = NO_PROGRESS, *, expected_size: int | None = None
-) -> str:
-    directory_chain(path.parent)
-    is_directory, size = safe_stat(path)
-    if is_directory:
-        raise PackageError(f"Expected a regular file: {path.name}")
-    if expected_size is not None and size != expected_size:
-        raise PackageError(f"File changed while reviewing: {path.name}")
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter_exact(stream, size):
-            progress.checkpoint()
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _current(root: Path, relative: str, progress: DeploymentProgress = NO_PROGRESS) -> str | None:

@@ -43,7 +43,7 @@ Phase 1 adds domain path/metadata/limit policies, typed application operation po
 
 ## ADR-002 — Destination profiles and storage
 
-Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line text; it becomes a destination only after explicit local confirmation and independent filesystem validation. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v3 is initialized transactionally; v1/v2 upgrade creates deployment and settings tables; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
+Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line text; it becomes a destination only after explicit local confirmation and independent filesystem validation. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v4 is initialized transactionally; v1/v2 upgrades create deployment and settings tables; v1/v2/v3 upgrades seed immutable revision history from the current row; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
 
 ## ADR-003 — Deployment and security boundary
 
@@ -87,7 +87,7 @@ extraction. Do not expose these storage APIs directly to hosted users.
 
 **Accepted:** Local SQLite is the source of truth for project identity, metadata,
 timestamps, optimistic revision and a generated payload snapshot ID. The schema is
-at `PRAGMA user_version = 2`; creation and v1 migration are transactional, and unknown
+at `PRAGMA user_version = 4`; creation and v1–v3 migrations are transactional, and unknown
 schema versions fail closed. Do not use absolute filesystem or client paths as primary keys.
 
 ```text
@@ -110,6 +110,14 @@ Windows-compatible policy, and stream exact file bytes with the existing archive
 A duplicate gets an independent ID and a byte-for-byte copy, not hard links. The database
 row is the sole publication pointer; update it only after all writes succeed, in the same
 transaction as the metadata and revision. Metadata-only edits reuse the current snapshot.
+Schema v4 retains each committed record in project_revisions, keyed by project ID and
+revision; historical payload IDs need not be unique. Project creation and updates insert
+the revision in the same transaction, so failed history inserts also roll back publication.
+Recovery considers the union of all current and retained payload IDs; deleting an
+undeployed project cascades history deletion and frees unreferenced generated snapshots.
+Restoration publishes a new increasing revision referencing the selected payload,
+retaining current destination settings and all deployment state. Older pre-migration
+snapshots are not recoverable. No automatic history pruning is implemented.
 Failure before commit leaves the preceding row and files untouched. The service recovers
 unreferenced generated snapshots under another database transaction after mutations and
 on startup. Recovery verifies all live directories, ignores unrecognized names, rejects

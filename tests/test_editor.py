@@ -67,4 +67,4 @@ def test_batch_rollback_conflict_and_bad_stream(tmp_path: Path) -> None:
     with pytest.raises(RevisionConflict):
         service.delete_entry(p.id, 1, "Mods")
     assert service.get(p.id) == p
-    assert len(list((tmp_path / "payloads").iterdir())) == 1
+    assert len(list((tmp_path / "payloads").iterdir())) == 2

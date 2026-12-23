@@ -5,7 +5,10 @@
 {% block content %}
 <section class="editor-heading">
   <div class="min-width-0">
-    <a class="back-link small" href="{{ url_for('web.home') }}">← All projects</a>
+    <nav class="d-flex flex-wrap gap-3" aria-label="Project navigation">
+      <a class="back-link small" href="{{ url_for('web.home') }}">← All projects</a>
+      <a class="back-link small" href="{{ url_for('web.history', project_id=project.id) }}">Revision history</a>
+    </nav>
     <h1>{{ project.metadata.name }}</h1>
     <div class="editor-meta"><span class="destination-label">{{ project.destination_label }}</span><span class="meta-divider"></span><span>Revision {{ project.revision }}</span><span class="meta-divider"></span><span>{{ file_count }} file{{ 's' if file_count != 1 else '' }}</span><span class="meta-divider"></span><span id="total-size" data-bytes="{{ total_bytes }}"></span></div>
   </div>
@@ -92,7 +95,7 @@
 <dialog id="delete-project-dialog" class="app-dialog" aria-labelledby="delete-project-title">
   <form method="post" action="{{ url_for('web.delete', project_id=project.id) }}">
     {{ dialog_heading('Delete project', 'delete-project-title') }}
-    <div class="dialog-body">{{ revision(project) }}<p>Delete <strong>{{ project.metadata.name }}</strong> and all of its files? This cannot be undone.</p><div class="form-check"><input type="checkbox" class="form-check-input" name="confirm" value="yes" id="confirm-project" required><label for="confirm-project" class="form-check-label">Confirm deletion</label></div></div>
+    <div class="dialog-body">{{ revision(project) }}<p>Delete <strong>{{ project.metadata.name }}</strong> and all of its files and retained revisions? This cannot be undone.</p><div class="form-check"><input type="checkbox" class="form-check-input" name="confirm" value="yes" id="confirm-project" required><label for="confirm-project" class="form-check-label">Confirm deletion</label></div></div>
     <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-danger" type="submit">Delete project</button></div>
   </form>
 </dialog>
