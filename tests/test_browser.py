@@ -626,3 +626,37 @@ def test_template_library_workflow(live_url: str) -> None:
             expect(page.get_by_role("link", name="Second starter")).to_have_count(0)
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_batch_duplicate_workflow(live_url: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            for name in ("Batch One", "Batch Two"):
+                page.get_by_role("button", name="+ New project").click()
+                dialog = page.get_by_role("dialog", name="Create project")
+                dialog.get_by_label("Package name").fill(name)
+                dialog.get_by_role("button", name="Create project").click()
+                expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
+                page.goto(live_url)
+            page.get_by_role("link", name="Batch operations", exact=True).last.click()
+            page.get_by_label("Operation").select_option("duplicate")
+            page.get_by_label("Batch One", exact=True).check()
+            page.get_by_label("Batch Two", exact=True).check()
+            page.get_by_role("button", name="Review batch").click()
+            expect(page.get_by_role("heading", name="Review batch")).to_be_visible()
+            page.get_by_label("Run this batch on the selected revisions.").check()
+            page.get_by_role("button", name="Start batch").click()
+            expect(page.get_by_role("link", name="Open duplicate")).to_have_count(2)
+            page.get_by_label("Discard batch results and staged ZIPs", exact=False).check()
+            page.get_by_role("button", name="Discard batch").click()
+            expect(page.get_by_role("heading", name="Batch operations")).to_be_visible()
+            page.get_by_role("link", name="Back to projects").click()
+            expect(page.locator(".project-card")).to_have_count(4)
+        finally:
+            browser.close()

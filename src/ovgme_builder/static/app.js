@@ -1036,3 +1036,30 @@ function initMerge(form) {
   });
 }
 document.querySelectorAll("[data-merge-operation]").forEach(initMerge);
+
+// Batch progress uses the server's immutable snapshot; completed results are rendered by Flask.
+const batchProgress = document.querySelector("[data-batch-status]");
+if (batchProgress) {
+  const pollBatch = async () => {
+    try {
+      const response = await fetch(batchProgress.dataset.batchStatus, { cache: "no-store" });
+      if (!response.ok) throw new Error("Status unavailable");
+      const status = await response.json();
+      if (status.state === "complete") {
+        window.location.reload();
+        return;
+      }
+      batchProgress.querySelector("progress").value = status.finished;
+      batchProgress.querySelector("[data-batch-label]").textContent =
+        `${status.finished} of ${status.total} finished`;
+      document.querySelectorAll("[data-batch-item]").forEach((item, index) => {
+        item.textContent = status.items[index];
+      });
+    } catch {
+      batchProgress.querySelector("[data-batch-label]").textContent =
+        "Status unavailable. Retrying…";
+    }
+    window.setTimeout(pollBatch, 1000);
+  };
+  window.setTimeout(pollBatch, 500);
+}

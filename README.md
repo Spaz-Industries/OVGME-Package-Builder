@@ -277,6 +277,32 @@ is paginated; folder skeletons, metadata, and the resulting draft are checked
 against existing package path and resource limits. Templates do not require
 copies of large mod files.
 
+## Batch generation and project operations (Phase 5E)
+
+Choose **Batch operations** on the Projects dashboard or File menu. Select up
+to ten projects and either generate independent OvGME ZIP packages or duplicate
+projects. Review the pinned revisions, expected names and validation results
+before explicitly starting. Blocked items are skipped; if a project changes
+after review, that item fails without affecting the remaining projects.
+
+ZIPs retain canonical filenames and are staged in separate private directories,
+including when two projects share a name. Download each successful result
+individually; choose separate local save locations when names match. Batch
+duplication uses the ordinary duplicate operation: each copy has its own
+identity, payload and new revision history, with no inherited deployment state.
+No batch operation deploys, removes, deletes, or writes to a configured
+destination. Cancel remaining stops before the next item, preserving completed
+items and letting the current atomic operation finish.
+
+Only one batch is retained per local server. Export staging reserves space for
+one full archive during each build and is bounded by twice the configured
+archive size limit (8 GB by default); items that cannot reserve capacity are
+skipped. Ensure sufficient disk space for staging and duplicates. Discard
+results explicitly after downloading; idle staging expires on subsequent batch
+access after one hour and is cleaned on normal server exit. A forced process
+termination can leave temporary files. Batch progress is session-scoped and
+not persisted across application restarts; committed duplicate projects remain.
+
 ## Quality gates
 
 Run these commands from the repository root after installing the dev extra:

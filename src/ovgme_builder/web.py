@@ -29,6 +29,7 @@ from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from ovgme_builder.app_version import application_version
+from ovgme_builder.application.batch_jobs import MAX_BATCH_ITEMS, BatchJobs
 from ovgme_builder.application.deployment_jobs import DeploymentJobs, JobSnapshot
 from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.form_submissions import FormSubmissions, Submission
@@ -828,4 +829,71 @@ def export(project_id: UUID) -> Response:
     # Keep the iterable streaming; do not materialize the archive in memory.
     response.direct_passthrough = False
     response.call_on_close(temporary.cleanup)
+    return response
+
+
+def _batches() -> BatchJobs:
+    return cast(BatchJobs, current_app.extensions["ovgme_batch_jobs"])
+
+
+@bp.get("/batch")
+def batch_workspace() -> ResponseReturnValue:
+    existing = _batches().current(_csrf_token())
+    if existing is not None:
+        return redirect(url_for("web.batch_detail", batch_id=existing.id))
+    return render_template("batch.html", projects=_projects().list(), limit=MAX_BATCH_ITEMS)
+
+
+@bp.post("/batch/preview")
+def batch_preview() -> ResponseReturnValue:
+    preview = _batches().preview(
+        _csrf_token(), request.form.get("operation", ""), request.form.getlist("projects")
+    )
+    return redirect(url_for("web.batch_detail", batch_id=preview.id), 303)
+
+
+@bp.get("/batch/<uuid:batch_id>")
+def batch_detail(batch_id: UUID) -> str:
+    return render_template("batch_detail.html", batch=_batches().status(_csrf_token(), batch_id))
+
+
+@bp.post("/batch/<uuid:batch_id>/start")
+def batch_start(batch_id: UUID) -> ResponseReturnValue:
+    _confirm("Confirm the reviewed batch before continuing.")
+    _batches().start(_csrf_token(), batch_id)
+    return redirect(url_for("web.batch_detail", batch_id=batch_id), 303)
+
+
+@bp.get("/batch/<uuid:batch_id>/status")
+def batch_status(batch_id: UUID) -> Response:
+    batch = _batches().status(_csrf_token(), batch_id)
+    return jsonify(state=batch.state, finished=batch.finished, total=len(batch.items),
+                   items=[item.status for item in batch.items])
+
+
+@bp.post("/batch/<uuid:batch_id>/cancel")
+def batch_cancel(batch_id: UUID) -> ResponseReturnValue:
+    _batches().cancel(_csrf_token(), batch_id)
+    return redirect(url_for("web.batch_detail", batch_id=batch_id), 303)
+
+
+@bp.post("/batch/<uuid:batch_id>/discard")
+def batch_discard(batch_id: UUID) -> ResponseReturnValue:
+    _confirm("Confirm discarding this batch and its staged ZIPs.")
+    _batches().discard(_csrf_token(), batch_id)
+    return redirect(url_for("web.batch_workspace"), 303)
+
+
+@bp.get("/batch/<uuid:batch_id>/download/<uuid:project_id>")
+def batch_download(batch_id: UUID, project_id: UUID) -> Response:
+    jobs = _batches()
+    owner = _csrf_token()
+    path = jobs.acquire_download(owner, batch_id, project_id)
+    try:
+        response = send_file(path, as_attachment=True, download_name=path.name, conditional=False)
+    except BaseException:
+        jobs.release_download(owner, batch_id)
+        raise
+    response.direct_passthrough = False
+    response.call_on_close(lambda: jobs.release_download(owner, batch_id))
     return response

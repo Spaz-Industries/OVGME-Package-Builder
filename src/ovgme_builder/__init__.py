@@ -48,6 +48,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     """Create an independent application instance."""
     from flask import Flask
 
+    from ovgme_builder.application.batch_jobs import BatchJobs
     from ovgme_builder.application.deployment_jobs import DeploymentJobs
     from ovgme_builder.application.deployments import DeploymentService
     from ovgme_builder.application.form_submissions import FormSubmissions
@@ -81,6 +82,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     root = Path(app.config["PROJECT_DATA_ROOT"]).absolute()
     projects, repository, storage = _compose(root, limits)
     app.extensions["ovgme_projects"] = projects
+    app.extensions["ovgme_batch_jobs"] = BatchJobs(projects, limits.max_archive_bytes)
     app.extensions["ovgme_merge_sessions"] = MergeSessions()
     app.extensions["ovgme_repair_sessions"] = RepairSessions()
     app.extensions["ovgme_form_submissions"] = FormSubmissions()

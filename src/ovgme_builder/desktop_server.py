@@ -13,6 +13,7 @@ from flask import Flask
 from waitress import create_server
 from waitress.wasyncore import close_all
 
+from ovgme_builder.application.batch_jobs import BatchJobs
 from ovgme_builder.application.deployment_jobs import DeploymentJobs
 from ovgme_builder.domain.paths import PackageError
 
@@ -86,7 +87,8 @@ class DesktopLifecycle:
 
 def configure_desktop(app: Flask) -> DesktopLifecycle:
     jobs = cast(DeploymentJobs, app.extensions["ovgme_deployment_jobs"])
-    lifecycle = DesktopLifecycle(lambda: jobs.active() is not None)
+    batches = cast(BatchJobs, app.extensions["ovgme_batch_jobs"])
+    lifecycle = DesktopLifecycle(lambda: jobs.active() is not None or batches.busy())
     app.config["DESKTOP_MODE"] = True
     app.extensions["ovgme_desktop_lifecycle"] = lifecycle
     app.wsgi_app = lifecycle.wrap(app.wsgi_app)  # type: ignore[method-assign]

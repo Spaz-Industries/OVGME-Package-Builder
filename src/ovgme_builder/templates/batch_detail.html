@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "forms.html" import token with context %}
+{% block content %}
+<div class="dashboard-heading">
+  <div><h1>{{ 'Review batch' if batch.state == 'review' else 'Batch results' }}</h1>
+  <p class="text-body-secondary">{{ 'Generate ZIP packages' if batch.operation == 'export' else 'Duplicate projects' }} · {{ batch.items|length }} selected</p></div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('web.home') }}">Back to projects</a>
+</div>
+{% if batch.state == 'running' %}
+<div class="transfer-status mb-3" data-batch-status="{{ url_for('web.batch_status', batch_id=batch.id) }}">
+  <progress max="{{ batch.items|length }}" value="{{ batch.finished }}" aria-label="Batch progress"></progress>
+  <p role="status" data-batch-label>{{ batch.finished }} of {{ batch.items|length }} finished</p>
+  <form method="post" action="{{ url_for('web.batch_cancel', batch_id=batch.id) }}">{{ token() }}
+    <button class="btn btn-outline-secondary" type="submit"{% if batch.cancel_requested %} disabled{% endif %}>Cancel remaining</button>
+  </form>
+  <p class="small text-body-secondary mb-0">The current item finishes safely. Completed items are kept.</p>
+</div>
+{% endif %}
+<div class="table-responsive"><table class="table align-middle">
+  <thead><tr><th>Project</th><th>Version / revision</th><th>Expected output</th><th>Status</th><th>Result</th></tr></thead>
+  <tbody>{% for item in batch.items %}
+    <tr><td>{{ item.name }}<div class="small text-body-secondary">{{ (item.project_id|string)[:8] }}</div></td><td>{{ item.version or '—' }} / {{ item.revision }}</td><td>{{ item.output or '—' }}</td>
+    <td><span data-batch-item class="badge {{ 'text-bg-success' if item.status == 'succeeded' else 'text-bg-warning' if item.status in ('blocked', 'failed', 'skipped') else 'text-bg-secondary' }}">{{ item.status|capitalize }}</span></td>
+    <td>{{ item.message }}
+      {% if item.status == 'succeeded' and batch.operation == 'export' %}
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.batch_download', batch_id=batch.id, project_id=item.project_id) }}">Download ZIP</a>
+      {% elif item.duplicate_id %}<a href="{{ url_for('web.editor', project_id=item.duplicate_id) }}">Open duplicate</a>{% endif %}
+    </td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% if batch.state == 'review' %}
+<p>Blocked projects will be skipped. Each ready project is checked again before execution. ZIPs are kept separately even when filenames match; duplicates are independent drafts.</p>
+<form method="post" action="{{ url_for('web.batch_start', batch_id=batch.id) }}" class="mb-3">
+  {{ token() }}
+  <label class="form-check-label"><input class="form-check-input me-2" type="checkbox" name="confirm" value="yes" required>Run this batch on the selected revisions.</label>
+  <button type="submit" class="btn btn-primary ms-2">Start batch</button>
+</form>
+{% endif %}
+{% if batch.state != 'running' %}
+{% if batch.state == 'complete' %}<p role="status">Batch finished. Download successful ZIPs before discarding; staging is cleared on the next batch access after one hour of inactivity, or on normal server exit.</p>{% endif %}
+<form method="post" action="{{ url_for('web.batch_discard', batch_id=batch.id) }}">
+  {{ token() }}
+  <label class="form-check-label"><input class="form-check-input me-2" type="checkbox" name="confirm" value="yes" required>Discard batch results and staged ZIPs (saved duplicate projects are retained).</label>
+  <button class="btn btn-outline-secondary ms-2" type="submit">Discard batch</button>
+</form>
+{% endif %}
+{% endblock %}
