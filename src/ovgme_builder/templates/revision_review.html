@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "forms.html" import revision with context %}
+{% block title %}Review revision {{ selected.revision }} · {{ project.metadata.name }}{% endblock %}
+{% block content %}
+<section class="dashboard-heading">
+  <div>
+    <a class="back-link small" href="{{ url_for('web.history', project_id=project.id) }}">← Revision history</a>
+    <h1>Review revision {{ selected.revision }}</h1>
+    <p class="text-body-secondary">Current revision {{ project.revision }} → selected revision {{ selected.revision }}</p>
+  </div>
+</section>
+<div class="table-responsive">
+  <table class="table align-middle">
+    <thead><tr><th>Package properties</th><th>Current</th><th>Selected</th></tr></thead>
+    <tbody>
+      {% for label, before, after in [
+        ('Name', project.metadata.name, selected.metadata.name),
+        ('Version', project.metadata.version, selected.metadata.version),
+        ('Target', project.metadata.target.label, selected.metadata.target.label),
+        ('Author', project.metadata.author, selected.metadata.author),
+        ('Description', project.metadata.description, selected.metadata.description)
+      ] %}
+      <tr><th>{{ label }}</th><td class="text-break">{{ before or '—' }}</td><td class="text-break">{{ after or '—' }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<h2 class="h5">Payload changes if restored</h2>
+<div class="d-flex flex-wrap gap-3 mb-3">
+  {% for key, label, style in [('add','Added','success'),('remove','Removed','danger'),('changed','Changed','warning'),('identical','Identical','secondary')] %}
+    <span class="badge text-bg-{{ style }}">{{ label }}: {{ counts.get(key, 0) }}</span>
+  {% endfor %}
+</div>
+<div class="table-responsive">
+  <table class="table table-hover">
+    <thead><tr><th>Relative path</th><th>Change</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr><td class="text-break">{{ row.path }}</td><td>{{ {'add':'Added','remove':'Removed','changed':'Changed','identical':'Identical'}[row.change.value] }}</td><td>{{ row.detail }}</td></tr>
+    {% else %}<tr><td colspan="3">No entries on this page.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="text-body-secondary small">{{ total }} total entries (up to 200 per page).</p>
+<div class="d-flex gap-2 mb-4">
+  {% if offset > 0 %}<a class="btn btn-outline-secondary" href="{{ url_for('web.review_revision', project_id=project.id, revision=selected.revision, offset=[offset-200,0]|max) }}">Previous</a>{% endif %}
+  {% if offset+200 < total %}<a class="btn btn-outline-secondary" href="{{ url_for('web.review_revision', project_id=project.id, revision=selected.revision, offset=offset+200) }}">Next</a>{% endif %}
+</div>
+{% if selected.revision != project.revision %}
+<form method="post" action="{{ url_for('web.restore_revision', project_id=project.id, revision=selected.revision) }}">
+  {{ revision(project) }}
+  <div class="alert alert-warning">Restoring creates a new current revision using the selected package metadata and files. Both revisions remain in history. Current destination settings, installed files and deployment backups are not changed.</div>
+  <div class="form-check mb-3"><input class="form-check-input" id="restore-confirm" type="checkbox" name="confirm" value="yes" required><label class="form-check-label" for="restore-confirm">Restore revision {{ selected.revision }} as a new revision</label></div>
+  <button class="btn btn-primary" type="submit">Restore revision</button>
+</form>
+{% endif %}
+{% endblock %}

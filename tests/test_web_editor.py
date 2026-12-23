@@ -425,3 +425,31 @@ def test_destination_reference_is_escaped(client: FlaskClient) -> None:
         assert b"<script>alert(1)</script>" not in response.data
         assert b"&lt;script&gt;alert(1)&lt;/script&gt;" in response.data
     assert b"C:/Apps/&#34;custom&#34;" in client.get(result.location).data
+
+
+def test_revision_history_review_and_confirmed_restore(client: FlaskClient) -> None:
+    csrf = token(client)
+    project = new_project(client, csrf)
+    assert (
+        client.post(
+            project + "/folders", data={"revision": "1", "path": "Empty", "csrf_token": csrf}
+        ).status_code
+        == 303
+    )
+    assert b"Revision history" in client.get(project).data
+    assert b"Compare / restore" in client.get(project + "/history").data
+    review = client.get(project + "/history/1")
+    assert review.status_code == 200
+    assert b"Removed: 1" in review.data
+    assert b"installed files" in review.data
+    assert client.get(project + "/history/999").status_code == 404
+    assert client.get(project + "/history?offset=-1").status_code == 400
+    assert client.get(project + "/history/1?offset=-1").status_code == 400
+    path = project + "/history/1/restore"
+    assert client.post(path, data={"csrf_token": csrf, "revision": "2"}).status_code == 400
+    assert client.post(path, data={"revision": "2", "confirm": "yes"}).status_code == 403
+    data = {"csrf_token": csrf, "revision": "2", "confirm": "yes"}
+    assert client.post(path, data=data).status_code == 303
+    assert client.post(path, data=data).status_code == 409
+    assert b"Current revision 3" in client.get(project + "/history").data
+    assert b"Restore revision" not in client.get(project + "/history/3").data

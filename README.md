@@ -136,10 +136,10 @@ for exported ZIPs. Keep separate projects for separate roots.
 - Direct filesystem deployment and library browsing are local-only features. Do not
   expose the development server or run it with elevated privileges.
 
-**Upgrading existing projects:** SQLite schema v1 or v2 is automatically migrated to v3
+**Upgrading existing projects:** SQLite schema v1, v2 or v3 is automatically migrated to v4
 on startup. Legacy DCS profile IDs, project IDs, revisions and payloads are preserved.
 Back up the entire application data root while the app is stopped before upgrading.
-Older builds cannot open the v3 database. Never delete the private workspace while mods
+Older builds cannot open the v4 database. Never delete the private workspace while mods
 are deployed; it contains the original-file backups.
 
 Bootstrap 5.3.8 CSS is bundled locally with its MIT license; the editor needs no
@@ -162,6 +162,35 @@ snapshot edits, imports and exports require temporary disk space in addition to 
 saved payload (allow several times the mod size). Refresh dependencies with
 `python -m pip install -e '.[dev]'` after updating the checkout.
 
+
+## Package revision history (Phase 5B.1)
+
+Select **History** on a project card or **Revision history** in the editor.
+Every committed edit after upgrading retains its metadata and immutable payload
+reference. Existing projects start with their current revision as the baseline;
+older snapshots previously removed by the application cannot be reconstructed.
+The history list is paginated. Compare a selected revision to the current one to
+review package properties, added/removed/changed/identical relative paths and
+file/folder type changes. File comparison hashes equal-sized files with SHA-256
+using bounded streaming reads; metadata-only revisions reuse the same payload.
+Case-only renames are shown as separate removed and added paths.
+
+To restore, review the comparison, explicitly confirm, and select **Restore
+revision**. Restoration publishes a new increasing revision with the selected
+metadata and retained payload, preserving current destination settings. Both
+the prior and new revisions remain available, including empty drafts. Stale
+confirmations are rejected. This is project restoration only: installed files,
+deployed revision records, ownership and original backups are unchanged. Use
+the existing reviewed Remove/Deploy operations to change installed files.
+
+**Storage:** each distinct payload edit retains its full snapshot, so frequent
+changes to multi-gigabyte mods can require substantial disk space. Metadata-only
+changes and restoration share existing snapshots without copying bytes. No
+automatic retention/pruning of committed history is performed yet. Deleting
+an undeployed project removes its entire history and unreferenced payloads.
+Back up the private workspace with the application stopped before upgrading;
+never manually delete generated snapshots. ZIP/folder update merging is the
+next phase (5B.2).
 
 ## Quality gates
 

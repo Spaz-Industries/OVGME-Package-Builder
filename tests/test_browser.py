@@ -472,3 +472,34 @@ def test_desktop_legacy_import_locks_and_dismisses_dialog(
         finally:
             proceed.set()
             browser.close()
+
+
+@pytest.mark.browser
+def test_revision_history_restores_new_revision(live_url: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("button", name="+ New project").click()
+            dialog = page.get_by_role("dialog", name="Create project")
+            dialog.get_by_label("Package name").fill("Revision demo")
+            dialog.get_by_role("button", name="Create project").click()
+            page.get_by_role("button", name="New folder", exact=True).click()
+            folder = page.get_by_role("dialog", name="Create folder")
+            folder.get_by_label("Folder name").fill("NewFolder")
+            folder.get_by_role("button", name="Create folder").click()
+            page.get_by_role("link", name="Revision history").click()
+            expect(page.get_by_role("heading", name="Revision history")).to_be_visible()
+            page.get_by_role("link", name="Compare / restore").click()
+            expect(page.get_by_text("Removed: 1")).to_be_visible()
+            page.get_by_label("Restore revision 1 as a new revision").check()
+            page.get_by_role("button", name="Restore revision").click()
+            expect(page.get_by_text("Revision 3", exact=True)).to_be_visible()
+            page.get_by_role("link", name="Revision history").click()
+            expect(page.get_by_text("Current revision 3")).to_be_visible()
+            expect(page.get_by_role("link", name="Compare / restore")).to_have_count(2)
+        finally:
+            browser.close()

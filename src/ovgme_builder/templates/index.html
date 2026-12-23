@@ -44,6 +44,7 @@
           <span class="text-body-secondary small">Updated <time datetime="{{ project.updated_at.isoformat() }}" data-local-date>{{ project.updated_at.strftime('%b %d, %Y') }} UTC</time></span>
           <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.editor', project_id=project.id) }}">Open project</a>
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.history', project_id=project.id) }}">History</a>
             {% if deployment %}
               <button class="btn btn-sm btn-outline-secondary" data-comparison-trigger data-open-dialog="compare-{{ project.id }}" type="button">Compare</button>
               <button class="btn btn-sm btn-outline-danger" data-mod-trigger="{{ project.id }}" data-open-dialog="deployment-{{ project.id }}" type="button">Remove</button>

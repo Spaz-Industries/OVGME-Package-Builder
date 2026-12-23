@@ -1,5 +1,6 @@
 """Local HTTP adapter; package and project rules remain in application services."""
 
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -418,6 +419,39 @@ def editor(project_id: UUID) -> str:
         file_count=sum(not entry.directory for entry in view.entries),
         total_bytes=sum(entry.size for entry in view.entries),
     )
+
+
+@bp.get("/projects/<uuid:project_id>/history")
+def history(project_id: UUID) -> str:
+    offset = request.args.get("offset", 0, type=int)
+    result = _projects().history(project_id, offset)
+    return render_template("history.html", history=result, project=result.current, offset=offset)
+
+
+@bp.get("/projects/<uuid:project_id>/history/<int:revision>")
+def review_revision(project_id: UUID, revision: int) -> str:
+    result = _projects().compare_revision(project_id, revision)
+    offset = request.args.get("offset", 0, type=int)
+    if not 0 <= offset <= 1_000_000:
+        raise PackageError("Invalid comparison page")
+    return render_template(
+        "revision_review.html",
+        project=result.current,
+        selected=result.selected,
+        rows=result.rows[offset : offset + 200],
+        counts=Counter(row.change.value for row in result.rows),
+        total=len(result.rows),
+        offset=offset,
+    )
+
+
+@bp.post("/projects/<uuid:project_id>/history/<int:revision>/restore")
+def restore_revision(project_id: UUID, revision: int) -> Response:
+    _confirm("Confirm revision restoration before continuing.")
+    if _jobs().active() is not None:
+        raise RevisionConflict("A mod operation is already running. Return to Projects.")
+    _projects().restore_revision(project_id, _revision(), revision)
+    return _editor_redirect(project_id, f"Revision {revision} restored as a new project revision.")
 
 
 @bp.post("/projects/<uuid:project_id>/metadata")

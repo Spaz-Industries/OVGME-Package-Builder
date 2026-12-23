@@ -10,9 +10,12 @@ from typing import IO, Protocol
 from uuid import UUID, uuid4
 
 from ovgme_builder.application.packages import PackageService
+from ovgme_builder.application.revisions import compare_payloads
+from ovgme_builder.domain.comparison import Change, ComparisonRow
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
+from ovgme_builder.domain.revisions import RevisionComparison, RevisionHistory
 from ovgme_builder.domain.upload import UploadFile
 
 _log = getLogger(__name__)
@@ -21,6 +24,9 @@ _log = getLogger(__name__)
 class ProjectRecords(Protocol):
     def list(self) -> tuple[Project, ...]: ...
     def get(self, project_id: UUID) -> Project: ...
+    def revisions(self, project_id: UUID, offset: int, limit: int) -> tuple[Project, ...]: ...
+    def revision(self, project_id: UUID, revision: int) -> Project: ...
+    def live_payload_ids(self) -> set[UUID]: ...
     def insert(self, project: Project) -> None: ...
     def update(self, project: Project, expected_revision: int) -> None: ...
     def delete(self, project_id: UUID, expected_revision: int) -> None: ...
@@ -35,6 +41,7 @@ class ProjectStorage(Protocol):
     def create(self, payload_id: UUID) -> None: ...
     def path(self, payload_id: UUID) -> Path: ...
     def entries(self, payload_id: UUID) -> tuple[PayloadEntry, ...]: ...
+    def digest(self, payload_id: UUID, entry: PayloadEntry) -> str: ...
     def clone(self, source_id: UUID, destination_id: UUID) -> None: ...
     def add_files(
         self, payload_id: UUID, uploads: Sequence[UploadFile], folders: Sequence[str]
@@ -93,6 +100,47 @@ class ProjectService:
             updated = _next_revision(current, metadata=metadata, destination=destination)
             records.update(updated, revision)
             return updated
+
+    def history(self, project_id: UUID, offset: int = 0) -> RevisionHistory:
+        if not 0 <= offset <= 1_000_000:
+            raise PackageError("Invalid history page")
+        with self._repository.transaction() as records:
+            current = records.get(project_id)
+            revisions = records.revisions(project_id, offset, 51)
+            return RevisionHistory(current, revisions[:50], len(revisions) > 50)
+
+    def compare_revision(self, project_id: UUID, revision: int) -> RevisionComparison:
+        with self._repository.transaction() as records:
+            current = records.get(project_id)
+            selected = records.revision(project_id, revision)
+            current_entries = self._storage.entries(current.payload_id)
+            if current.payload_id == selected.payload_id:
+                rows = tuple(
+                    ComparisonRow(entry.path, Change.IDENTICAL) for entry in current_entries
+                )
+                return RevisionComparison(current, selected, rows)
+            rows = compare_payloads(
+                current_entries,
+                self._storage.entries(selected.payload_id),
+                lambda entry: self._storage.digest(current.payload_id, entry),
+                lambda entry: self._storage.digest(selected.payload_id, entry),
+            )
+            return RevisionComparison(current, selected, rows)
+
+    def restore_revision(self, project_id: UUID, revision: int, selected: int) -> Project:
+        """Publish a new revision referencing the retained payload; never deploy it."""
+        with self._mutation() as records:
+            current = _checked(records, project_id, revision)
+            previous = records.revision(project_id, selected)
+            if previous.revision == current.revision:
+                raise PackageError("Choose a previous revision to restore")
+            # Recheck safety and limits before publishing, including empty drafts.
+            self._storage.entries(previous.payload_id)
+            restored = _next_revision(
+                current, metadata=previous.metadata, payload_id=previous.payload_id
+            )
+            records.update(restored, revision)
+            return restored
 
     def duplicate(self, project_id: UUID, revision: int) -> Project:
         with self._mutation() as records:
@@ -199,7 +247,7 @@ class ProjectService:
 
     def recover(self) -> None:
         with self._repository.transaction() as records:
-            self._storage.recover({project.payload_id for project in records.list()})
+            self._storage.recover(records.live_payload_ids())
 
     @contextmanager
     def _mutation(self) -> Iterator[ProjectRecords]:

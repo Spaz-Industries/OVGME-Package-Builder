@@ -20,7 +20,7 @@ from ovgme_builder.domain.project import (
 )
 from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _TARGET_VALUES = ", ".join(f"'{profile.value}'" for profile in TargetProfile)
 _CREATE_PROJECTS = f"""
 CREATE TABLE projects (
@@ -38,6 +38,30 @@ CREATE TABLE projects (
     destination_root TEXT
 )
 """
+
+
+_REVISION_COLUMNS = (
+    "id, name, target, version, description, author, created_at, updated_at, "
+    "revision, payload_id, destination_name, destination_root"
+)
+
+
+def _create_revisions(connection: sqlite3.Connection) -> None:
+    connection.execute(f"""CREATE TABLE project_revisions (
+        id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ({_TARGET_VALUES})),
+        version TEXT, description TEXT, author TEXT,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision >= 1),
+        payload_id TEXT NOT NULL,
+        destination_name TEXT, destination_root TEXT,
+        PRIMARY KEY (id, revision)
+    )""")
+    connection.execute(
+        f"INSERT INTO project_revisions ({_REVISION_COLUMNS}) "
+        f"SELECT {_REVISION_COLUMNS} FROM projects"
+    )
 
 
 def _create_workspace(connection: sqlite3.Connection) -> None:
@@ -133,6 +157,39 @@ class SQLiteProjectRecords:
             raise ProjectNotFound("Project does not exist")
         return _from_row(row)
 
+    def revisions(self, project_id: UUID, offset: int, limit: int) -> tuple[Project, ...]:
+        rows = self._db.execute(
+            "SELECT * FROM project_revisions WHERE id=? ORDER BY revision DESC LIMIT ? OFFSET ?",
+            (project_id.hex, limit, offset),
+        )
+        return tuple(_from_row(row) for row in rows)
+
+    def revision(self, project_id: UUID, revision: int) -> Project:
+        if not 1 <= revision <= 2**63 - 1:
+            raise ProjectNotFound("Package revision does not exist")
+        row = self._db.execute(
+            "SELECT * FROM project_revisions WHERE id=? AND revision=?",
+            (project_id.hex, revision),
+        ).fetchone()
+        if row is None:
+            raise ProjectNotFound("Package revision does not exist")
+        return _from_row(row)
+
+    def live_payload_ids(self) -> set[UUID]:
+        rows = self._db.execute(
+            "SELECT payload_id FROM projects UNION SELECT payload_id FROM project_revisions"
+        )
+        return {UUID(row[0]) for row in rows}
+
+    def _record_revision(self, project: Project) -> None:
+        self._db.execute(
+            "INSERT INTO project_revisions "
+            "(name, target, version, description, author, created_at, updated_at, revision, "
+            "payload_id, destination_name, destination_root, id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*_values(project), project.id.hex),
+        )
+
     def insert(self, project: Project) -> None:
         self._db.execute(
             "INSERT INTO projects "
@@ -141,6 +198,8 @@ class SQLiteProjectRecords:
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (*_values(project), project.id.hex),
         )
+
+        self._record_revision(project)
 
     def update(self, project: Project, expected_revision: int) -> None:
         result = self._db.execute(
@@ -151,6 +210,8 @@ class SQLiteProjectRecords:
         )
         if result.rowcount != 1:
             raise RevisionConflict("Project has changed; reload before editing")
+
+        self._record_revision(project)
 
     def list_deployments(self) -> tuple[Deployment, ...]:
         return tuple(_deployment(row) for row in self._db.execute("SELECT * FROM deployments"))
@@ -216,11 +277,14 @@ class SQLiteProjectRepository:
             if version == 0:
                 connection.execute(_CREATE_PROJECTS)
                 _create_workspace(connection)
+                _create_revisions(connection)
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-            elif version in (1, 2):
+            elif version in (1, 2, 3):
                 if version == 1:
                     _migrate_v1(connection)
-                _create_workspace(connection)
+                if version in (1, 2):
+                    _create_workspace(connection)
+                _create_revisions(connection)
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
             elif version != _SCHEMA_VERSION:
                 raise PackageError(f"Unsupported project database schema version: {version}")
