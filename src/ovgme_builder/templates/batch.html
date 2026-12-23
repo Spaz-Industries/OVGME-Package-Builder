@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "forms.html" import token with context %}
+{% block content %}
+<div class="dashboard-heading">
+  <div><h1>Batch operations</h1><p class="text-body-secondary">Export ZIPs or duplicate selected project revisions.</p></div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('web.home') }}">Back to projects</a>
+</div>
+{% if projects %}
+<form method="post" action="{{ url_for('web.batch_preview') }}">
+  {{ token() }}
+  <div class="mb-3">
+    <label for="batch-operation" class="form-label">Operation</label>
+    <select class="form-select" id="batch-operation" name="operation">
+      <option value="export">Generate ZIP packages</option>
+      <option value="duplicate">Duplicate projects</option>
+    </select>
+  </div>
+  <p class="text-body-secondary">Select up to {{ limit }} projects. Nothing is deployed or removed.</p>
+  <div class="table-responsive"><table class="table align-middle">
+    <thead><tr><th>Select project</th><th>Version</th><th>Revision</th><th>Destination</th></tr></thead>
+    <tbody>{% for project in projects %}
+      <tr><td><label class="form-check-label"><input class="form-check-input me-2" type="checkbox" name="projects" value="{{ project.id }}:{{ project.revision }}">{{ project.metadata.name }}</label><div class="small text-body-secondary">{{ (project.id|string)[:8] }}</div></td>
+      <td>{{ project.metadata.version or '—' }}</td><td>{{ project.revision }}</td><td>{{ project.destination_label }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <button class="btn btn-primary" type="submit">Review batch</button>
+</form>
+{% else %}<p>No projects available. Create or import a project first.</p>{% endif %}
+{% endblock %}

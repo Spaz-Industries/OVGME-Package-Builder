@@ -172,6 +172,12 @@ def test_exit_is_desktop_only_and_csrf_protected(
         response = client.post("/desktop/exit", data=data)
         assert response.status_code == 409
         response.close()
+    with monkeypatch.context() as patches:
+        batches = app.extensions["ovgme_batch_jobs"]
+        patches.setattr(batches, "busy", lambda: True)
+        response = client.post("/desktop/exit", data=data)
+        assert response.status_code == 409
+        response.close()
     response = client.post("/desktop/exit", data=data)
     assert response.status_code == 200
     assert b"Application closed" in response.data
