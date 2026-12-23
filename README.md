@@ -220,6 +220,34 @@ no revision changes. Classic ZIP limits and Windows-compatible path checks
 apply to the source and the final package. Allow disk space for the original
 payload, incoming staging data and the new full revision.
 
+## Inspect and repair archives (Phase 5C)
+
+Use **Inspect / repair ZIP** on the Projects dashboard for archives that do not
+import cleanly or need a corrected package root/metadata. The normal Import ZIP
+workflow stays unchanged. Inspection stages the ZIP privately, checks the
+complete manifest against the same archive/path limits as normal import, and
+streams every entry to check its declared size and CRC, including files that
+might later be excluded. A malformed, truncated, encrypted, unsafe or
+unsupported ZIP is rejected rather than partially salvaged.
+
+For safe archives, the diagnosis explains whether the normal importer accepts
+the layout and metadata, or reports its first validation failure. Choose the
+entire archive or an exact folder from the incoming tree. If using the entire
+archive, optionally exclude root text documentation explicitly. Existing
+import-compatible metadata is suggested; otherwise enter the correct metadata
+yourself. The preview lists the regenerated ZIP structure, selected metadata,
+destination and all excluded entries. A new project is created only after you
+confirm. Its original source ZIP, existing projects, and installed files are
+untouched. Download a canonical ZIP using the new project's usual Download ZIP
+button. Folder hierarchy and empty directories are retained under the selected
+root. No attempt is made to guess an installable root or repair damaged bytes.
+
+Inspection and copying are bounded and cancellable before publication. The
+repair workflow retains one private stage per local server, expiring idle
+stages on subsequent access after an hour. Large archives need free disk space
+for temporary ZIP/extracted data and the resulting project snapshot; all
+existing classic ZIP size and entry limits remain in effect.
+
 ## Quality gates
 
 Run these commands from the repository root after installing the dev extra:

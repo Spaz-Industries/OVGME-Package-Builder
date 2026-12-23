@@ -877,6 +877,8 @@ document.querySelectorAll("[data-comparison-url]").forEach(initComparison);
 function initMerge(form) {
   const stage = form.id === "merge-stage";
   const applying = form.id === "merge-apply";
+  const publishing = applying || form.id === "repair-apply";
+  const uploadForm = stage || form.id === "repair-stage";
   const submit = form.querySelector('[type="submit"]');
   const container = form.querySelector("[data-merge-progress]");
   const meter = container.querySelector("progress");
@@ -957,7 +959,7 @@ function initMerge(form) {
       byId("replace-all").textContent = checked ? "Keep all changed files" : "Select all replacements";
     };
   }
-  if (!stage) {
+  if (!uploadForm) {
     byId("discard-merge").onclick = async () => {
       if (busy) return;
       try { window.location.assign(await discard()); }
@@ -992,13 +994,13 @@ function initMerge(form) {
     cancel.disabled = false;
     error.textContent = "";
     meter.removeAttribute("value");
-    label.textContent = stage ? "Uploading…" : applying ? "Writing new revision…" : "Comparing files…";
+    label.textContent = uploadForm ? "Uploading…" : publishing ? "Writing package…" : "Preparing preview…";
     xhr = new XMLHttpRequest();
     xhr.open("POST", form.action);
     xhr.responseType = "json";
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
-    uploading = stage;
-    if (stage) {
+    uploading = uploadForm;
+    if (uploadForm) {
       xhr.upload.onprogress = event => {
         if (event.lengthComputable) meter.value = event.loaded / event.total * 100;
       };
@@ -1021,15 +1023,15 @@ function initMerge(form) {
       error.textContent = message;
       for (const control of form.querySelectorAll("input, textarea, select, button")) control.disabled = false;
       submit.classList.remove("disabled");
-      if (applying) {
+      if (publishing) {
         submit.disabled = true;
         byId("discard-merge").disabled = true;
-        error.textContent += " Return to the project and start a new review.";
+        error.textContent += " Start a new review before retrying.";
       }
     }
     xhr.onload = () => finish(xhr.response?.error || "Update could not be completed.");
     xhr.onerror = () => finish("Connection interrupted. Check the project before retrying.");
-    xhr.onabort = () => finish("Upload canceled. No revision was published.");
+    xhr.onabort = () => finish("Upload canceled. No package was published.");
     xhr.send(data);
   });
 }

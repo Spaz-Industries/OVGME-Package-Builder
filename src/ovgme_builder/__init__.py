@@ -50,6 +50,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     from ovgme_builder.application.form_submissions import FormSubmissions
     from ovgme_builder.application.legacy_archives import LegacyArchives
     from ovgme_builder.application.merge_sessions import MergeSessions
+    from ovgme_builder.application.repair_sessions import RepairSessions
     from ovgme_builder.domain.limits import ArchiveLimits
     from ovgme_builder.infrastructure.deployment_files import DeploymentFiles
     from ovgme_builder.web import bp
@@ -78,6 +79,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     projects, repository, storage = _compose(root, limits)
     app.extensions["ovgme_projects"] = projects
     app.extensions["ovgme_merge_sessions"] = MergeSessions()
+    app.extensions["ovgme_repair_sessions"] = RepairSessions()
     app.extensions["ovgme_form_submissions"] = FormSubmissions()
     deployments = DeploymentService(
         repository,
