@@ -1,6 +1,8 @@
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from sqlite3 import IntegrityError, connect
+from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -73,16 +75,29 @@ def test_save_metadata_only_is_independent(tmp_path: Path) -> None:
 
 def test_custom_template_expands_parents_and_paginates(tmp_path: Path) -> None:
     service = create_project_service(tmp_path)
-    custom = service.create_template("Custom", META, ("Mods/aircraft", "Other"))
-    assert custom.folders == ("Mods", "Mods/aircraft", "Other")
-    for number in range(50):
-        service.create_template(f"Template {number}", META, ())
+    # Deliberately share timestamps, including across the page boundary, to
+    # reproduce coarse clock resolution on Windows without relying on timing.
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    with patch("ovgme_builder.application.projects.datetime") as clock:
+        clock.now.side_effect = [start] + [
+            start + timedelta(seconds=number // 5) for number in range(50)
+        ]
+        custom = service.create_template("Custom", META, ("Mods/aircraft", "Other"))
+        assert custom.folders == ("Mods", "Mods/aircraft", "Other")
+        templates = [custom]
+        for number in range(50):
+            templates.append(service.create_template(f"Template {number}", META, ()))
     page = service.templates()
     assert len(page.items) == 50 and page.has_more
     next_page = service.templates(50)
     assert len(next_page.items) == 1 and not next_page.has_more
-    assert next_page.items[0].id == custom.id
-    assert next_page.items[0].folder_count == 3
+    # Match the documented query order: newest timestamp first, UUID ascending
+    # within ties. Verify all records are present exactly once across both pages.
+    expected = sorted(templates, key=lambda template: template.id.hex)
+    expected.sort(key=lambda template: template.created_at, reverse=True)
+    results = page.items + next_page.items
+    assert [item.id for item in results] == [template.id for template in expected]
+    assert next(item.folder_count for item in results if item.id == custom.id) == 3
     with pytest.raises(PackageError, match="Invalid template page"):
         service.templates(-1)
 
