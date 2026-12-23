@@ -189,8 +189,36 @@ changes and restoration share existing snapshots without copying bytes. No
 automatic retention/pruning of committed history is performed yet. Deleting
 an undeployed project removes its entire history and unreferenced payloads.
 Back up the private workspace with the application stopped before upgrading;
-never manually delete generated snapshots. ZIP/folder update merging is the
-next phase (5B.2).
+never manually delete generated snapshots.
+
+## Merge external updates (Phase 5B.2)
+
+Select **Merge update** on a project card or in its editor. Choose an ordinary
+ZIP (it does not need OvGME metadata), individual files, a folder, or drag and
+drop. After staging, inspect the incoming tree and choose the exact source
+folder to strip a wrapper; select a relative destination folder or leave it
+blank for the package root. Content outside the selected source is ignored.
+
+Review the proposed paths: new files are added, identical files are kept,
+and changed files default to keep. Select individual replacements or all
+replacements, and explicitly select any existing-only files to remove.
+Existing folders remain (including empty folders); use the editor to remove
+a folder itself. Review the final tree and set the new package version;
+other package metadata and destination settings are preserved.
+
+**Publish merged revision** writes a new validated immutable snapshot.
+Prior revisions, source ZIP/folder and installed files are unchanged.
+Export the updated package or use revision history to restore. If already
+deployed, the dashboard continues to track the installed revision separately;
+use the existing Remove/Deploy workflow to update the installation.
+
+Only one merge stage is retained per local server. A new upload replaces an
+idle stage; abandoned stages expire after an hour on next access. Progress
+and Cancel are available during staging, comparison and copying; cancellation
+is disabled once database publication starts. Canceling during upload sends
+no revision changes. Classic ZIP limits and Windows-compatible path checks
+apply to the source and the final package. Allow disk space for the original
+payload, incoming staging data and the new full revision.
 
 ## Quality gates
 

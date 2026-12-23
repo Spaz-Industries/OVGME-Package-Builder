@@ -3,13 +3,13 @@
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hmac import compare_digest
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from typing import IO, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from flask import (
     Blueprint,
@@ -33,9 +33,11 @@ from ovgme_builder.application.deployment_jobs import DeploymentJobs, JobSnapsho
 from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.form_submissions import FormSubmissions, Submission
 from ovgme_builder.application.legacy_archives import LegacyArchives
+from ovgme_builder.application.merge_sessions import MergeSessions
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.domain.limits import ArchiveLimits
-from ovgme_builder.domain.package import PackageMetadata, TargetProfile
+from ovgme_builder.domain.merge import map_entries
+from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError, validate_component
 from ovgme_builder.domain.project import (
     DESTINATION_NAME_LIMIT,
@@ -45,7 +47,8 @@ from ovgme_builder.domain.project import (
     RevisionConflict,
 )
 from ovgme_builder.domain.upload import UploadFile
-from ovgme_builder.infrastructure.filesystem import copy_exact
+from ovgme_builder.infrastructure.filesystem import copy_exact, hash_file, scan_payload
+from ovgme_builder.infrastructure.update_source import stage_files, stage_zip
 
 bp = Blueprint("web", __name__)
 
@@ -421,6 +424,124 @@ def editor(project_id: UUID) -> str:
     )
 
 
+def _merges() -> MergeSessions:
+    return cast(MergeSessions, current_app.extensions["ovgme_merge_sessions"])
+
+
+@bp.get("/projects/<uuid:project_id>/merge")
+def merge(project_id: UUID) -> str:
+    return render_template("merge.html", project=_projects().get(project_id), key=uuid4().hex)
+
+
+def _update_uploads() -> tuple[UploadFile, ...]:
+    files = request.files.getlist("files")
+    paths = request.form.getlist("paths")
+    if len(files) != len(paths) or any(not file.filename for file in files):
+        raise PackageError("Every uploaded file must have one relative path.")
+    return tuple(
+        UploadFile(path, file.stream, _stream_size(file.stream))
+        for path, file in zip(paths, files, strict=True)
+    )
+
+
+@bp.post("/projects/<uuid:project_id>/merge/<key>/stage")
+def merge_stage(project_id: UUID, key: str) -> Response:
+    revision = _revision()
+    uploads = _update_uploads()
+    folders = request.form.getlist("folders")
+    with _merges().start(_csrf_token(), project_id, revision, key) as stage:
+        if request.form.get("mode") == "zip":
+            if len(uploads) != 1 or folders:
+                raise PackageError("Select exactly one ZIP archive")
+            stage_zip(stage.root, uploads[0], _limits(), stage)
+        else:
+            stage_files(stage.root, uploads, folders, _limits(), stage)
+        stage.entries = tuple(sorted(scan_payload(stage.root, _limits()), key=lambda e: e.path))
+    return _mutation_response(url_for("web.merge_mapping", project_id=project_id, key=key))
+
+
+@bp.get("/projects/<uuid:project_id>/merge/<key>/map")
+def merge_mapping(project_id: UUID, key: str) -> str:
+    stage = _merges().inspect(_csrf_token(), project_id, key)
+    project = _projects().get(project_id)
+    if project.revision != stage.revision:
+        raise RevisionConflict("Project changed; start a new merge review")
+    return render_template("merge_mapping.html", project=project, key=key, entries=stage.entries)
+
+
+@bp.post("/projects/<uuid:project_id>/merge/<key>/map")
+def merge_map(project_id: UUID, key: str) -> Response:
+    with _merges().mapping(_csrf_token(), project_id, key) as stage:
+        stage.phase("Comparing package files")
+        mapped = map_entries(
+            stage.entries, request.form.get("source", ""), request.form.get("destination", "")
+        )
+        stage.preview = _projects().merge_preview(
+            project_id,
+            stage.revision,
+            mapped,
+            lambda entry: hash_file(stage.root / entry.path, stage, expected_size=entry.size),
+            _limits().max_entries,
+            stage,
+        )
+    return _mutation_response(url_for("web.merge_review", project_id=project_id, key=key))
+
+
+@bp.get("/projects/<uuid:project_id>/merge/<key>")
+def merge_review(project_id: UUID, key: str) -> str:
+    revision, preview, preview_key = _merges().review(_csrf_token(), project_id, key)
+    project = _projects().get(project_id)
+    if project.revision != revision:
+        raise RevisionConflict("Project changed; start a new merge review")
+    return render_template(
+        "merge_review.html",
+        project=project,
+        key=key,
+        preview=preview,
+        removable={entry.path for entry in preview.current if not entry.directory},
+        preview_key=preview_key,
+    )
+
+
+@bp.post("/projects/<uuid:project_id>/merge/<key>/apply")
+def merge_apply(project_id: UUID, key: str) -> Response:
+    _confirm("Confirm the update before publishing a new revision.")
+    with _merges().apply(
+        _csrf_token(), project_id, key, request.form.get("preview_key", "")
+    ) as stage:
+        assert stage.preview is not None
+        selected = stage.preview.select(
+            request.form.getlist("replace"), request.form.getlist("remove")
+        )
+        project = _projects().get(project_id)
+        if project.revision != stage.revision:
+            raise RevisionConflict("Project changed; start a new merge review")
+        version = request.form.get("version", "")
+        metadata = replace(project.metadata, version=version or None)
+        _limits().check_plan(
+            PackagePlan(
+                metadata,
+                tuple(
+                    PayloadEntry(path, entry.directory, entry.size)
+                    for path, (entry, _) in selected.items()
+                ),
+            )
+        )
+        _projects().merge_update(project_id, stage.revision, stage.root, selected, version, stage)
+    return _creation_response(project_id, "Update merged as a new revision. Nothing was deployed.")
+
+
+@bp.get("/projects/<uuid:project_id>/merge/<key>/status")
+def merge_status(project_id: UUID, key: str) -> Response:
+    return jsonify(_merges().status(_csrf_token(), project_id, key))
+
+
+@bp.post("/projects/<uuid:project_id>/merge/<key>/cancel")
+def merge_cancel(project_id: UUID, key: str) -> Response:
+    _merges().cancel(_csrf_token(), project_id, key)
+    return _mutation_response(url_for("web.merge", project_id=project_id))
+
+
 @bp.get("/projects/<uuid:project_id>/history")
 def history(project_id: UUID) -> str:
     offset = request.args.get("offset", 0, type=int)
@@ -478,16 +599,9 @@ def delete(project_id: UUID) -> Response:
 
 @bp.post("/projects/<uuid:project_id>/files")
 def upload(project_id: UUID) -> Response:
-    files = request.files.getlist("files")
-    paths = request.form.getlist("paths")
+    uploads = _update_uploads()
     folders = request.form.getlist("folders")
-    if len(files) != len(paths) or any(not file.filename for file in files):
-        raise PackageError("Every uploaded file must have one relative path.")
-    _limits().check_count(len(files) + len(folders))
-    uploads = tuple(
-        UploadFile(path, file.stream, _stream_size(file.stream))
-        for path, file in zip(paths, files, strict=True)
-    )
+    _limits().check_count(len(uploads) + len(folders))
     _projects().add_files(project_id, _revision(), uploads, folders)
     return jsonify(url=url_for("web.editor", project_id=project_id))
 
