@@ -48,6 +48,7 @@ from ovgme_builder.domain.project import (
     RevisionConflict,
 )
 from ovgme_builder.domain.repair import metadata_candidates, plan_repair
+from ovgme_builder.domain.templates import TEMPLATE_LABEL_LIMIT
 from ovgme_builder.domain.upload import UploadFile
 from ovgme_builder.infrastructure.filesystem import copy_exact, hash_file, scan_payload
 from ovgme_builder.infrastructure.repair_archive import inspect_repair
@@ -412,6 +413,71 @@ def create() -> Response:
     with _claim_submission():
         project = _projects().create(metadata, destination=destination)
     return _creation_response(project.id, "Project created.")
+
+
+@bp.get("/templates")
+def template_library() -> str:
+    offset = request.args.get("offset", 0, type=int)
+    page = _projects().templates(offset)
+    return render_template("templates.html", page=page, offset=offset)
+
+
+@bp.get("/templates/new")
+def template_new() -> str:
+    return render_template("template_new.html", label_limit=TEMPLATE_LABEL_LIMIT)
+
+
+@bp.post("/templates")
+def template_create() -> Response:
+    folders = tuple(
+        line for line in request.form.get("folders", "").replace("\r\n", "\n").split("\n") if line
+    )
+    with _claim_submission():
+        template = _projects().create_template(request.form.get("label", ""), _metadata(), folders)
+    flash("Template saved.", "success")
+    return _mutation_response(url_for("web.template_detail", template_id=template.id))
+
+
+@bp.get("/projects/<uuid:project_id>/history/<int:revision>/template")
+def template_save_page(project_id: UUID, revision: int) -> str:
+    source, folders = _projects().template_source(project_id, revision)
+    return render_template(
+        "template_save.html", source=source, folders=folders, label_limit=TEMPLATE_LABEL_LIMIT
+    )
+
+
+@bp.post("/projects/<uuid:project_id>/history/<int:revision>/template")
+def template_save(project_id: UUID, revision: int) -> Response:
+    with _claim_submission():
+        template = _projects().save_template(
+            project_id,
+            revision,
+            request.form.get("label", ""),
+            include_folders=request.form.get("include_folders") == "yes",
+        )
+    flash("Template saved. Source project unchanged.", "success")
+    return _mutation_response(url_for("web.template_detail", template_id=template.id))
+
+
+@bp.get("/templates/<uuid:template_id>")
+def template_detail(template_id: UUID) -> str:
+    return render_template("template_detail.html", template=_projects().template(template_id))
+
+
+@bp.post("/templates/<uuid:template_id>/instantiate")
+def template_instantiate(template_id: UUID) -> Response:
+    metadata, destination = _metadata(), _destination()
+    with _claim_submission():
+        project = _projects().instantiate_template(template_id, metadata, destination=destination)
+    return _creation_response(project.id, "Project created from template.")
+
+
+@bp.post("/templates/<uuid:template_id>/delete")
+def template_delete(template_id: UUID) -> Response:
+    _confirm("Confirm deletion of this template")
+    _projects().delete_template(template_id)
+    flash("Template deleted. Existing projects unchanged.", "success")
+    return _mutation_response(url_for("web.template_library"))
 
 
 @bp.get("/projects/<uuid:project_id>")

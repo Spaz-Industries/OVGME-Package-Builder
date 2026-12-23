@@ -18,7 +18,7 @@
         <td>{{ item.revision }} {% if item.revision == project.revision %}<span class="badge text-bg-success">Current</span>{% endif %}</td>
         <td>{{ item.metadata.name }}</td><td>{{ item.metadata.version or '—' }}</td>
         <td><time datetime="{{ item.updated_at.isoformat() }}">{{ item.updated_at.strftime('%Y-%m-%d %H:%M:%S') }}</time></td>
-        <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.review_revision', project_id=project.id, revision=item.revision) }}">{{ 'View' if item.revision == project.revision else 'Compare / restore' }}</a></td>
+        <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.review_revision', project_id=project.id, revision=item.revision) }}">{{ 'View' if item.revision == project.revision else 'Compare / restore' }}</a> <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.template_save_page', project_id=project.id, revision=item.revision) }}">Save as template</a></td>
       </tr>
       {% else %}<tr><td colspan="5">No revisions on this page.</td></tr>{% endfor %}
     </tbody>

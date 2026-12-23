@@ -586,3 +586,43 @@ def test_repair_zip_workflow(live_url: str, tmp_path: Path) -> None:
             ).to_be_visible()
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_template_library_workflow(live_url: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("link", name="Templates", exact=True).click()
+            page.get_by_role("link", name="+ New template").click()
+            page.get_by_label("Template name", exact=True).fill("Aircraft starter")
+            page.get_by_label("Package name", exact=True).fill("Aircraft")
+            page.get_by_label("Version", exact=True).fill("1.0")
+            page.get_by_label("Folder skeleton (optional)").fill("Mods/aircraft")
+            page.get_by_role("button", name="Save template", exact=True).click()
+            expect(page.get_by_role("heading", name="Aircraft starter")).to_be_visible()
+            expect(page.get_by_text("Mods/aircraft/", exact=True)).to_be_visible()
+            page.get_by_label("Package name", exact=True).fill("Aircraft instance")
+            page.get_by_label("Version", exact=True).fill("2.0")
+            page.get_by_role("button", name="Create project from template").click()
+            expect(page.get_by_role("heading", name="Aircraft instance")).to_be_visible()
+            expect(page.get_by_text("Revision 1", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Download ZIP")).to_be_disabled()
+            page.get_by_role("link", name="Save as template").click()
+            expect(page.get_by_role("heading", name="Save as template")).to_be_visible()
+            page.get_by_label("Template name", exact=True).fill("Second starter")
+            page.get_by_role("button", name="Save template").click()
+            expect(page.get_by_role("heading", name="Second starter")).to_be_visible()
+            page.get_by_label(
+                "Delete this template permanently. Projects created from it will remain."
+            ).check()
+            page.get_by_role("button", name="Delete template", exact=True).click()
+            expect(page.get_by_role("heading", name="Package templates")).to_be_visible()
+            expect(page.get_by_role("link", name="Aircraft starter")).to_be_visible()
+            expect(page.get_by_role("link", name="Second starter")).to_have_count(0)
+        finally:
+            browser.close()

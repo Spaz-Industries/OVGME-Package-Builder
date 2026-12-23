@@ -13,12 +13,20 @@ from ovgme_builder.application.packages import PackageService
 from ovgme_builder.application.revisions import compare_payloads
 from ovgme_builder.domain.comparison import Change, ComparisonRow
 from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
+from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.merge import MergePreview, validate_mapping
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
 from ovgme_builder.domain.repair import RepairPreview
 from ovgme_builder.domain.revisions import RevisionComparison, RevisionHistory
+from ovgme_builder.domain.templates import (
+    PackageTemplate,
+    TemplatePage,
+    TemplateSummary,
+    expand_folders,
+    validate_skeleton,
+)
 from ovgme_builder.domain.upload import UploadFile
 
 _log = getLogger(__name__)
@@ -29,6 +37,10 @@ class ProjectRecords(Protocol):
     def get(self, project_id: UUID) -> Project: ...
     def revisions(self, project_id: UUID, offset: int, limit: int) -> tuple[Project, ...]: ...
     def revision(self, project_id: UUID, revision: int) -> Project: ...
+    def list_templates(self, offset: int, limit: int) -> tuple[TemplateSummary, ...]: ...
+    def template(self, template_id: UUID) -> PackageTemplate: ...
+    def insert_template(self, template: PackageTemplate) -> None: ...
+    def delete_template(self, template_id: UUID) -> None: ...
     def live_payload_ids(self) -> set[UUID]: ...
     def insert(self, project: Project) -> None: ...
     def update(self, project: Project, expected_revision: int) -> None: ...
@@ -84,11 +96,16 @@ class ProjectService:
     """Only committed database rows identify published snapshots."""
 
     def __init__(
-        self, repository: ProjectRepository, storage: ProjectStorage, packages: PackageService
+        self,
+        repository: ProjectRepository,
+        storage: ProjectStorage,
+        packages: PackageService,
+        limits: ArchiveLimits | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._packages = packages
+        self._limits = limits or ArchiveLimits()
 
     def list(self) -> tuple[Project, ...]:
         with self._repository.transaction() as records:
@@ -106,6 +123,75 @@ class ProjectService:
             self._storage.create(project.payload_id)
             records.insert(project)
             return project
+
+    def templates(self, offset: int = 0) -> TemplatePage:
+        if not 0 <= offset <= 1_000_000:
+            raise PackageError("Invalid template page")
+        with self._repository.transaction() as records:
+            items = records.list_templates(offset, 51)
+            return TemplatePage(items[:50], len(items) > 50)
+
+    def template(self, template_id: UUID) -> PackageTemplate:
+        with self._repository.transaction() as records:
+            return records.template(template_id)
+
+    def template_source(self, project_id: UUID, revision: int) -> tuple[Project, tuple[str, ...]]:
+        with self._repository.transaction() as records:
+            source = records.revision(project_id, revision)
+            return source, self._template_folders(source)
+
+    def _template_folders(self, source: Project) -> tuple[str, ...]:
+        return tuple(
+            entry.path for entry in self._storage.entries(source.payload_id) if entry.directory
+        )
+
+    def save_template(
+        self, project_id: UUID, revision: int, label: str, *, include_folders: bool
+    ) -> PackageTemplate:
+        with self._repository.transaction() as records:
+            source = records.revision(project_id, revision)
+            folders = self._template_folders(source) if include_folders else ()
+            return self._insert_template(records, label, source.metadata, folders)
+
+    def _insert_template(
+        self,
+        records: ProjectRecords,
+        label: str,
+        metadata: PackageMetadata,
+        folders: tuple[str, ...],
+    ) -> PackageTemplate:
+        validate_skeleton(metadata, folders, self._limits)
+        template = PackageTemplate(uuid4(), label.strip(), metadata, folders, datetime.now(UTC))
+        records.insert_template(template)
+        return template
+
+    def create_template(
+        self, label: str, metadata: PackageMetadata, folders: tuple[str, ...]
+    ) -> PackageTemplate:
+        with self._repository.transaction() as records:
+            return self._insert_template(
+                records, label, metadata, expand_folders(folders, self._limits)
+            )
+
+    def instantiate_template(
+        self,
+        template_id: UUID,
+        metadata: PackageMetadata,
+        *,
+        destination: DestinationDetails | None = None,
+    ) -> Project:
+        with self._mutation() as records:
+            template = records.template(template_id)
+            validate_skeleton(metadata, template.folders, self._limits)
+            project = _new_project(metadata, uuid4(), destination)
+            self._storage.create(project.payload_id)
+            self._storage.add_files(project.payload_id, (), template.folders)
+            records.insert(project)
+            return project
+
+    def delete_template(self, template_id: UUID) -> None:
+        with self._repository.transaction() as records:
+            records.delete_template(template_id)
 
     def update(
         self,

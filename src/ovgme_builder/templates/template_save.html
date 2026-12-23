@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "forms.html" import token, submission, submission_progress with context %}
+{% block title %}Save as template{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.editor', project_id=source.id) }}">← Project</a>
+<h1 class="mt-2">Save as template</h1>
+<p class="text-body-secondary text-break">{{ source.metadata.name }} · Revision {{ source.revision }}</p>
+<form class="card p-3" method="post" action="{{ url_for('web.template_save', project_id=source.id, revision=source.revision) }}" data-once-form data-working="Saving template…">
+  {{ token() }}{{ submission(url_for('web.template_save', project_id=source.id, revision=source.revision)) }}
+  <label class="form-label" for="template-label">Template name</label>
+  <input class="form-control mb-3" id="template-label" name="label" required maxlength="{{ label_limit }}" value="{{ source.metadata.name[:label_limit] }}">
+  <dl>
+    <dt>Package name</dt><dd>{{ source.metadata.name }}</dd>
+    <dt>Destination profile</dt><dd>{{ source.metadata.target.label }}</dd>
+    <dt>Version</dt><dd>{{ source.metadata.version or 'Not set' }}</dd>
+    <dt>Author</dt><dd>{{ source.metadata.author or 'Not set' }}</dd>
+    <dt>Description</dt><dd class="text-break">{{ source.metadata.description or 'Not set' }}</dd>
+  </dl>
+  <label class="mb-2"><input class="form-check-input" type="checkbox" name="include_folders" value="yes" checked> Include folder skeleton ({{ folders|length }} folders)</label>
+  {% if folders %}<details open class="mb-3"><summary>Empty folders to save</summary><ul class="archive-list">{% for folder in folders %}<li>{{ folder }}/</li>{% endfor %}</ul></details>{% endif %}
+  <p class="text-body-secondary small">Files, destination base directories, deployment records and backups are never included. The selected revision is not modified.</p>
+  <div class="d-flex gap-2 flex-wrap">
+    <button class="btn btn-primary" type="submit">Save template</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('web.editor', project_id=source.id) }}">Cancel</a>
+  </div>
+  {{ submission_progress() }}
+</form>
+{% endblock %}

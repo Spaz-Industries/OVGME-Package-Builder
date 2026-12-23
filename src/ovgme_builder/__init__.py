@@ -35,7 +35,10 @@ def _compose(
     repository = SQLiteProjectRepository(root / "projects.sqlite3")
     storage = FileProjectStorage(root / "payloads", limits)
     service = ProjectService(
-        repository, storage, PackageService(engine.preview, engine.export, engine.import_archive)
+        repository,
+        storage,
+        PackageService(engine.preview, engine.export, engine.import_archive),
+        limits,
     )
     service.recover()
     return service, repository, storage
