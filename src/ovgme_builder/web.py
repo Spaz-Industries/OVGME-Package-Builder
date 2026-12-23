@@ -867,8 +867,12 @@ def batch_start(batch_id: UUID) -> ResponseReturnValue:
 @bp.get("/batch/<uuid:batch_id>/status")
 def batch_status(batch_id: UUID) -> Response:
     batch = _batches().status(_csrf_token(), batch_id)
-    return jsonify(state=batch.state, finished=batch.finished, total=len(batch.items),
-                   items=[item.status for item in batch.items])
+    return jsonify(
+        state=batch.state,
+        finished=batch.finished,
+        total=len(batch.items),
+        items=[item.status for item in batch.items],
+    )
 
 
 @bp.post("/batch/<uuid:batch_id>/cancel")
