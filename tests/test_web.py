@@ -15,9 +15,20 @@ def test_health(tmp_path: Path) -> None:
 
 
 def test_home(tmp_path: Path) -> None:
-    response = create_app({"PROJECT_DATA_ROOT": tmp_path}).test_client().get("/")
+    client = create_app({"PROJECT_DATA_ROOT": tmp_path}).test_client()
+    response = client.get("/")
     assert response.status_code == 200
-    assert b"OVGME Package Builder" in response.data
+    assert b"BIFROST VECTOR" in response.data
+    assert b"Universal Package &amp; Deployment Manager" in response.data
+    assert b"brand/bifrost-vector.png" in response.data
+    assert b'rel="icon"' in response.data
+    logo = client.get("/static/brand/bifrost-vector.png")
+    assert logo.status_code == 200
+    assert logo.mimetype == "image/png"
+    assert logo.data.startswith(b"\x89PNG\r\n\x1a\n")
+    about = client.get("/about")
+    assert b"BIFROST VECTOR" in about.data and b"Spaz Industries" in about.data
+    assert b"OvGME-compatible archives remain supported" in about.data
 
 
 def test_factory_creates_independent_apps(tmp_path: Path) -> None:

@@ -296,7 +296,7 @@ jobs:
             }
 
             await verifyTag();
-            const base = 'OVGME-Package-Builder-' + version + '-win-x64';
+            const base = 'BIFROST-VECTOR-' + version + '-win-x64';
             const binaries = [base + '.zip', base + '-Setup.exe'];
             const manifest = 'SHA256SUMS.txt';
             const names = [...binaries, manifest];
@@ -334,7 +334,7 @@ jobs:
             } else {
               const runUrl = context.serverUrl + '/' + owner + '/' + repo + '/actions/runs/' + context.runId;
               release = (await github.rest.repos.createRelease({
-                owner, repo, tag_name: tag, target_commitish: commit, name: 'OVGME Package Builder ' + tag,
+                owner, repo, tag_name: tag, target_commitish: commit, name: 'BIFROST VECTOR ' + tag,
                 body: 'Built and validated by [GitHub Actions](' + runUrl + ').\n\n' + marker,
                 draft: true, prerelease: false, generate_release_notes: true
               })).data;

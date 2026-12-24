@@ -1,14 +1,14 @@
-# Windows desktop (Phase 4A)
+# BIFROST VECTOR — Windows desktop (Phase 4A)
 
 ## Install or run
 
 Download the `ovgme-windows-x64` artifact from the successful Windows CI job.
 It contains:
 
-- `OVGME-Package-Builder-<version>-win-x64-Setup.exe` â€” optional per-user
+- `BIFROST-VECTOR-<version>-win-x64-Setup.exe` â€” optional per-user
   installer, including a Start menu shortcut and optional desktop shortcut.
-- `OVGME-Package-Builder-<version>-win-x64.zip` â€” portable application; extract
-  the entire folder and run `OVGME-Package-Builder.exe`. Keep its companion
+- `BIFROST-VECTOR-<version>-win-x64.zip` â€” portable application; extract
+  the entire folder and run `BIFROST-VECTOR.exe`. Keep its companion
   `_internal` folder next to the executable.
 - `SHA256SUMS.txt` â€” integrity hashes for both distributables.
 
@@ -38,7 +38,7 @@ can only write locations permitted by the current Windows user.
    From PowerShell, use the full executable path and the actual workspace location:
 
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\Spaz Industries\OVGME Package Builder\OVGME-Package-Builder.exe" --adopt-workspace "C:\path\to\instance\projects"
+   & "$env:LOCALAPPDATA\Programs\Spaz Industries\OVGME Package Builder\BIFROST-VECTOR.exe" --adopt-workspace "C:\path\to\instance\projects"
    ```
 
    For a portable build, substitute its extracted executable path. From source,
@@ -53,6 +53,17 @@ can only write locations permitted by the current Windows user.
    settings/database to force a fresh start.
 
 ## Data, exit and upgrades
+
+BIFROST VECTOR is a rebrand of OVGME Package Builder. The Inno Setup application
+ID and established install/data directory names remain unchanged. Close the
+previous launcher before updating. In-place upgrades install the new
+`BIFROST-VECTOR.exe` and create branded shortcuts, removing the old executable
+and default legacy shortcuts from the installation. The installer does not
+rename or relocate a workspace. Portable users should launch the new executable
+from its extracted folder and avoid running the old version concurrently.
+The source distribution and old `ovgme-builder` command remain compatible; the
+new `bifrost-vector` command invokes the same launcher.
+
 
 New desktop installations use `%LOCALAPPDATA%\OVGME Package Builder\projects`.
 That contains SQLite metadata, private payload snapshots, original-file backups

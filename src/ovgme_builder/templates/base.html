@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
-  <title>{% block title %}OVGME Package Builder{% endblock %}</title>
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename=app_logo) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
@@ -13,8 +14,8 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="app-header">
     <a class="brand" href="{{ url_for('web.home') }}">
-      <span class="brand-mark" aria-hidden="true"><span></span></span>
-      <span>OVGME<span class="brand-secondary"> Package Builder</span></span>
+      <img class="brand-mark" src="{{ url_for('static', filename=app_logo) }}" alt="" width="40" height="40">
+      <span>{{ app_name }}</span>
     </a>
     <nav class="header-actions" aria-label="Main navigation">
       <details class="app-menu"><summary>File</summary><div class="menu-popover">

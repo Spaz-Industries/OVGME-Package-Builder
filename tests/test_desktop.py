@@ -252,16 +252,17 @@ def test_headless_smoke_and_icon(tmp_path: Path) -> None:
     assert desktop.main(["--smoke-test", str(report)]) == 0
     assert json.loads(report.read_text()) == {
         "status": "ok",
-        "checks": 6,
+        "checks": 7,
         "version": application_version(),
     }
     assert desktop.main(["--smoke-test", str(tmp_path / "no" / "report")]) == 1
     icon = tmp_path / "icon.ico"
     write_icon(icon)
     data = icon.read_bytes()
-    assert struct.unpack_from("<3H", data) == (0, 1, 4)
-    for index in range(4):
-        *_, length, offset = struct.unpack_from("<4B2H2I", data, 6 + 16 * index)
+    assert struct.unpack_from("<3H", data) == (0, 1, 7)
+    for index, size in enumerate((16, 24, 32, 48, 64, 128, 256)):
+        width, height, *_, length, offset = struct.unpack_from("<4B2H2I", data, 6 + 16 * index)
+        assert (width or 256, height or 256) == (size, size)
         assert data[offset : offset + 8] == b"\x89PNG\r\n\x1a\n"
         assert offset + length <= len(data)
 

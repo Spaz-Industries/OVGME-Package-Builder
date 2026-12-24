@@ -1,12 +1,24 @@
-# OVGME Package Builder
+# BIFROST VECTOR
 
-A modular Python/Flask web application for building OvGME-compatible ZIP archives for any application with a configured OvGME destination directory. One package engine serves generic software and games, with convenient DCS World and Microsoft Flight Simulator presets. This is an independent tool, not affiliated with OvGME or any game developer.
+<img src="src/ovgme_builder/static/brand/bifrost-vector.png" alt="BIFROST VECTOR logo" width="144">
+
+**Universal Package & Deployment Manager** · Transform. Route. Deploy.
+
+A Spaz Industries application, formerly OVGME Package Builder. Import, inspect,
+build, version, manage and deploy compatible mod packages for any application.
+One package engine serves generic software and games, with convenient DCS World
+and Microsoft Flight Simulator presets. OvGME-compatible ZIPs remain supported.
+This independent tool is not affiliated with OvGME or any game developer.
 
 **Status:** Phase 4A — Standalone Windows desktop application, preserving the local dashboard, package editor, legacy archive library and journaled deployment. Windows interactive acceptance and real OvGME-client interoperability remain open; hosted deployment is Phase 4B.
 
 ## Windows desktop application
 
 The Windows build produces a portable application ZIP and a per-user Setup EXE.
+The executable is `BIFROST-VECTOR.exe`. Existing installed users can upgrade
+in place: the installer identity, installation directory and desktop workspace
+remain unchanged, including the original data directory name. Close the old
+application before upgrading; no package data will be moved.
 No separate Python installation or manually started Flask server is needed. The
 desktop window uses Microsoft Edge WebView2; if it is unavailable the app opens
 the default browser instead. The local server chooses an available loopback port.

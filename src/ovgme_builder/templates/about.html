@@ -1,14 +1,15 @@
 {% extends "base.html" %}
-{% block title %}About · OVGME Package Builder{% endblock %}
+{% block title %}About · {{ app_name }}{% endblock %}
 {% block content %}
 <section class="settings-page">
-  <h1>About OVGME Package Builder</h1>
+  <h1>About {{ app_name }}</h1>
   <div class="project-card mt-4">
     <div class="d-flex align-items-center gap-3">
-      <span class="package-symbol package-symbol-large" aria-hidden="true"><span></span></span>
-      <div><h2 class="h4 mb-1">OVGME Package Builder</h2><span class="text-body-secondary">Version {{ app_version }} · MIT License</span></div>
+      <img class="brand-about" src="{{ url_for('static', filename=app_logo) }}" alt="" width="96" height="96">
+      <div><h2 class="h4 mb-1">{{ app_name }}</h2><span class="text-body-secondary">Version {{ app_version }} · MIT License</span></div>
     </div>
-    <p>Create, import, deploy and remove mod packages for any application. This independent utility is not affiliated with OvGME or any game developer.</p>
+    <p class="mb-0"><strong>{{ app_description }}</strong><br>{{ app_tagline }} · A Spaz Industries application</p>
+    <p>Create, import, deploy and remove mod packages for any application. OvGME-compatible archives remain supported. This independent utility is not affiliated with OvGME or any game developer.</p>
     <p class="mb-0"><a href="https://github.com/Spaz-Industries/OVGME-Package-Builder" target="_blank" rel="noopener noreferrer">Spaz-Industries on GitHub</a></p>
   </div>
 </section>

@@ -36,7 +36,7 @@ function Assert-Smoke([string]$Exe, [string]$Report) {
         throw "Packaged executable smoke test failed ($($process.ExitCode))."
     }
     $result = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json
-    if ($result.status -ne 'ok' -or $result.checks -ne 6 -or $result.version -ne $version) {
+    if ($result.status -ne 'ok' -or $result.checks -ne 7 -or $result.version -ne $version) {
         throw "Incomplete or incorrect version in smoke report (expected $version, got $($result.version))."
     }
 }
@@ -57,11 +57,11 @@ foreach ($path in @($work, $dist, $release)) {
 }
 $versionFile = Join-Path $work '_build_version.txt'
 $version | Set-Content -LiteralPath $versionFile -Encoding ascii
-$icon = Join-Path $work 'ovgme.ico'
+$icon = Join-Path $work 'bifrost-vector.ico'
 Invoke-Python scripts/make_icon.py $icon
 $freeze = @(
     '-m', 'PyInstaller', '--noconfirm', '--clean', '--onedir', '--windowed',
-    '--name', 'OVGME-Package-Builder', '--icon', $icon, '--paths', 'src',
+    '--name', 'BIFROST-VECTOR', '--icon', $icon, '--paths', 'src',
     '--distpath', $dist, '--workpath', (Join-Path $work 'pyinstaller'), '--specpath', $work,
     '--collect-data', 'ovgme_builder', '--copy-metadata', 'ovgme-package-builder',
     '--add-data', "${versionFile}:ovgme_builder",
@@ -70,16 +70,16 @@ $freeze = @(
     'scripts/windows_entry.py'
 )
 Invoke-Python @freeze
-$bundle = Join-Path $dist 'OVGME-Package-Builder'
-$exe = Join-Path $bundle 'OVGME-Package-Builder.exe'
+$bundle = Join-Path $dist 'BIFROST-VECTOR'
+$exe = Join-Path $bundle 'BIFROST-VECTOR.exe'
 Assert-Smoke $exe (Join-Path $work 'portable-smoke.json')
 
-$portable = Join-Path $release "OVGME-Package-Builder-$version-win-x64.zip"
+$portable = Join-Path $release "BIFROST-VECTOR-$version-win-x64.zip"
 Compress-Archive -Path $bundle -DestinationPath $portable -CompressionLevel Optimal
 $compiler = Find-Iscc
 & $compiler "/DAppVersion=$version" "/DSourceDir=$bundle" "/DOutputDir=$release" "/DIconPath=$icon" 'packaging\installer.iss'
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
-$installer = Join-Path $release "OVGME-Package-Builder-$version-win-x64-Setup.exe"
+$installer = Join-Path $release "BIFROST-VECTOR-$version-win-x64-Setup.exe"
 if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'Installer missing.' }
 
 # Only run installer/uninstaller on disposable hosted PR/branch runners.
@@ -88,7 +88,7 @@ if ($TestInstaller) {
     $process = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART', ('/DIR="{0}"' -f $installDir)) -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Installer smoke failed ($($process.ExitCode))." }
     try {
-        Assert-Smoke (Join-Path $installDir 'OVGME-Package-Builder.exe') (Join-Path $work 'installed-smoke.json')
+        Assert-Smoke (Join-Path $installDir 'BIFROST-VECTOR.exe') (Join-Path $work 'installed-smoke.json')
     } finally {
         $uninstaller = Join-Path $installDir 'unins000.exe'
         if (Test-Path -LiteralPath $uninstaller) {

@@ -15,11 +15,13 @@ from uuid import UUID
 
 from filelock import FileLock, Timeout
 
+from ovgme_builder.branding import APP_NAME
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
 from ovgme_builder.infrastructure.local_paths import directory, overlaps
 from ovgme_builder.infrastructure.project_storage import FileProjectStorage
 
+# Compatibility: preserve settings, logs, the single-instance lock and project data.
 APP_DIRECTORY = "OVGME Package Builder"
 DATABASE = "projects.sqlite3"
 
@@ -42,7 +44,7 @@ def single_instance(state: Path) -> Iterator[None]:
         with FileLock(str(lock), timeout=0):
             yield
     except Timeout as error:
-        raise PackageError("OVGME Package Builder is already running. Close it first.") from error
+        raise PackageError(f"{APP_NAME} is already running. Close it first.") from error
 
 
 @dataclass(frozen=True)

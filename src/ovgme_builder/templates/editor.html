@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "forms.html" import revision, metadata_fields, dialog_heading, submission, submission_progress with context %}
-{% block title %}{{ project.metadata.name }} · OVGME Package Builder{% endblock %}
+{% block title %}{{ project.metadata.name }} · {{ app_name }}{% endblock %}
 {% block main_class %}app-main editor-main{% endblock %}
 {% block content %}
 <section class="editor-heading">
