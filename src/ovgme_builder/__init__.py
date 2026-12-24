@@ -55,6 +55,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     from ovgme_builder.application.legacy_archives import LegacyArchives
     from ovgme_builder.application.merge_sessions import MergeSessions
     from ovgme_builder.application.repair_sessions import RepairSessions
+    from ovgme_builder.application.schemas import SchemaCatalog
     from ovgme_builder.domain.limits import ArchiveLimits
     from ovgme_builder.infrastructure.deployment_files import DeploymentFiles
     from ovgme_builder.web import bp
@@ -82,6 +83,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     root = Path(app.config["PROJECT_DATA_ROOT"]).absolute()
     projects, repository, storage = _compose(root, limits)
     app.extensions["ovgme_projects"] = projects
+    app.extensions["ovgme_schemas"] = SchemaCatalog(repository)
     app.extensions["ovgme_batch_jobs"] = BatchJobs(projects, limits.max_archive_bytes)
     app.extensions["ovgme_merge_sessions"] = MergeSessions()
     app.extensions["ovgme_repair_sessions"] = RepairSessions()
