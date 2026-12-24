@@ -13,6 +13,10 @@ class SchemaNotFound(PackageError):
     """The requested schema version does not exist."""
 
 
+class SchemaConflict(PackageError):
+    """A definition is stale, already exists, or is referenced."""
+
+
 def validate_schema_key(schema_id: str, version: int) -> None:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", schema_id):
         raise PackageError("Schema ID must be 1–64 lowercase ASCII letters, digits or hyphens")

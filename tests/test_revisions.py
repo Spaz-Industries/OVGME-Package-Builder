@@ -111,6 +111,7 @@ def test_v3_upgrade_keeps_only_available_baseline(tmp_path: Path) -> None:
     project = service.create(META)
     project = service.add_file(project.id, 1, "a.txt", BytesIO(b"old"), 3)
     with connect(tmp_path / "projects.sqlite3") as db:
+        db.execute("DROP TABLE project_revision_schemas")
         db.execute("DROP TABLE package_schemas")
         db.execute("DROP TABLE package_templates")
         db.execute("DROP TABLE project_revisions")
@@ -122,4 +123,4 @@ def test_v3_upgrade_keeps_only_available_baseline(tmp_path: Path) -> None:
     with pytest.raises(ProjectNotFound):
         reopened.compare_revision(project.id, 1)
     with connect(tmp_path / "projects.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7

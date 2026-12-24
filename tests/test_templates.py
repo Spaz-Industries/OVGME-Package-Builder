@@ -159,6 +159,7 @@ def test_v4_migration_keeps_revisions_and_deployment(tmp_path: Path) -> None:
     installed = deployment.list()[project.id]
     db_path = tmp_path / "private" / "projects.sqlite3"
     with connect(db_path) as db:
+        db.execute("DROP TABLE project_revision_schemas")
         db.execute("DROP TABLE package_schemas")
         db.execute("DROP TABLE package_templates")
         db.execute("PRAGMA user_version = 4")
@@ -173,7 +174,7 @@ def test_v4_migration_keeps_revisions_and_deployment(tmp_path: Path) -> None:
     assert deploy.list() == {project.id: installed}
     assert (root / "file.txt").read_bytes() == b"mod"
     with connect(db_path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
 
 
 def test_tampered_stored_path_is_not_instantiated(tmp_path: Path) -> None:

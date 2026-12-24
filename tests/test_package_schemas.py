@@ -63,6 +63,7 @@ class PackageSchemaTests(TestCase):
 
     def test_existing_v5_database_is_migrated_without_touching_data(self) -> None:
         with closing(connect(self.path)) as db, db:
+            db.execute("DROP TABLE project_revision_schemas")
             db.execute("DROP TABLE package_schemas")
             db.execute("PRAGMA user_version = 5")
             db.execute("INSERT INTO settings VALUES ('test-key', 'untouched')")
@@ -70,7 +71,7 @@ class PackageSchemaTests(TestCase):
         with reopened.transaction() as records:
             self.assertEqual(records.setting("test-key"), "untouched")
         with closing(connect(self.path)) as db, db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
         self.assertTrue(SchemaCatalog(reopened).get("builtin-dcs-aircraft", 1).builtin)
 
     def test_unsafe_path_and_bad_metadata_are_rejected(self) -> None:

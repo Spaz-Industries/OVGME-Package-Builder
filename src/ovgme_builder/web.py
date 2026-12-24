@@ -37,6 +37,7 @@ from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.merge_sessions import MergeSessions
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.application.repair_sessions import RepairSessions
+from ovgme_builder.application.schemas import SchemaCatalog
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.merge import map_entries
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
@@ -49,6 +50,7 @@ from ovgme_builder.domain.project import (
     RevisionConflict,
 )
 from ovgme_builder.domain.repair import metadata_candidates, plan_repair
+from ovgme_builder.domain.schemas import PackageSchema, SchemaConflict, SchemaNotFound
 from ovgme_builder.domain.templates import TEMPLATE_LABEL_LIMIT
 from ovgme_builder.domain.upload import UploadFile
 from ovgme_builder.infrastructure.filesystem import copy_exact, hash_file, scan_payload
@@ -149,9 +151,9 @@ def _error(message: str, status: int) -> ResponseReturnValue:
 
 @bp.errorhandler(PackageError)
 def _package_error(error: PackageError) -> ResponseReturnValue:
-    if isinstance(error, ProjectNotFound):
+    if isinstance(error, (ProjectNotFound, SchemaNotFound)):
         return _error(str(error), 404)
-    if isinstance(error, RevisionConflict):
+    if isinstance(error, (RevisionConflict, SchemaConflict)):
         return _error(str(error), 409)
     return _error(str(error), 400)
 
@@ -901,3 +903,99 @@ def batch_download(batch_id: UUID, project_id: UUID) -> Response:
     response.direct_passthrough = False
     response.call_on_close(lambda: jobs.release_download(owner, batch_id))
     return response
+
+
+def _schemas() -> SchemaCatalog:
+    return cast(SchemaCatalog, current_app.extensions["ovgme_schemas"])
+
+
+def _schema_fields(schema_id: str, version: int = 1) -> PackageSchema:
+    return PackageSchema(
+        schema_id,
+        version,
+        request.form.get("label", ""),
+        _target(),
+        request.form.get("prefix", ""),
+    )
+
+
+def _schema_saved(schema: PackageSchema) -> Response:
+    flash(f"Schema saved: {schema.label}, version {schema.version}.", "success")
+    return _mutation_response(url_for("web.schema_manager"))
+
+
+@bp.get("/schemas")
+def schema_manager() -> str:
+    schemas = _schemas().list()
+    latest = {schema.id: schema.version for schema in schemas}
+    return render_template("schemas.html", schemas=schemas, latest=latest)
+
+
+@bp.get("/schemas/new")
+def schema_new() -> str:
+    return render_template(
+        "schema_form.html", mode="new", source=None, action=url_for("web.schema_create")
+    )
+
+
+@bp.post("/schemas")
+def schema_create() -> Response:
+    with _claim_submission():
+        schema = _schemas().create(_schema_fields(request.form.get("schema_id", "")))
+    return _schema_saved(schema)
+
+
+@bp.get("/schemas/<schema_id>/<int:version>/edit")
+def schema_edit_page(schema_id: str, version: int) -> str:
+    source = _schemas().get(schema_id, version)
+    if source.builtin:
+        raise PackageError("Built-in schemas are read-only; create a custom copy")
+    return render_template(
+        "schema_form.html",
+        mode="edit",
+        source=source,
+        action=url_for("web.schema_edit", schema_id=schema_id, version=version),
+    )
+
+
+@bp.post("/schemas/<schema_id>/<int:version>/edit")
+def schema_edit(schema_id: str, version: int) -> Response:
+    with _claim_submission():
+        schema = _schemas().edit(_schema_fields(schema_id, version))
+    return _schema_saved(schema)
+
+
+@bp.get("/schemas/<schema_id>/<int:version>/duplicate")
+def schema_duplicate_page(schema_id: str, version: int) -> str:
+    source = _schemas().get(schema_id, version)
+    return render_template(
+        "schema_form.html",
+        mode="duplicate",
+        source=source,
+        action=url_for("web.schema_duplicate", schema_id=schema_id, version=version),
+    )
+
+
+@bp.post("/schemas/<schema_id>/<int:version>/duplicate")
+def schema_duplicate(schema_id: str, version: int) -> Response:
+    with _claim_submission():
+        schema = _schemas().duplicate(
+            schema_id, version, _schema_fields(request.form.get("schema_id", ""))
+        )
+    return _schema_saved(schema)
+
+
+@bp.get("/schemas/<schema_id>/<int:version>/delete")
+def schema_delete_page(schema_id: str, version: int) -> str:
+    source = _schemas().get(schema_id, version)
+    if source.builtin:
+        raise PackageError("Built-in schemas cannot be deleted")
+    return render_template("schema_delete.html", source=source)
+
+
+@bp.post("/schemas/<schema_id>/<int:version>/delete")
+def schema_delete(schema_id: str, version: int) -> Response:
+    _confirm("Confirm deleting this schema version.")
+    _schemas().delete(schema_id, version)
+    flash("Schema version deleted. Project files and other versions are unchanged.", "success")
+    return _mutation_response(url_for("web.schema_manager"))
