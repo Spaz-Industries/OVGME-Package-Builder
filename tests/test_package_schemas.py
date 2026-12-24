@@ -29,9 +29,7 @@ class PackageSchemaTests(TestCase):
             "builtin-dcs-terrain-module": (TargetProfile.INSTALLATION, "Mods/terrains"),
             "builtin-generic": (TargetProfile.GENERIC, ""),
         }
-        actual = {
-            schema.id: (schema.target, schema.prefix) for schema in self.catalog.list()
-        }
+        actual = {schema.id: (schema.target, schema.prefix) for schema in self.catalog.list()}
         self.assertEqual(actual, expected)
         schema = self.catalog.get("builtin-dcs-aircraft", 1)
         self.assertTrue(schema.builtin)
@@ -77,8 +75,13 @@ class PackageSchemaTests(TestCase):
 
     def test_unsafe_path_and_bad_metadata_are_rejected(self) -> None:
         for prefix in (
-            "/Mods", "C:/Mods", "Mods/../aircraft", "Mods\\aircraft",
-            "Mods/CON", "Mods/", "Mods//aircraft",
+            "/Mods",
+            "C:/Mods",
+            "Mods/../aircraft",
+            "Mods\\aircraft",
+            "Mods/CON",
+            "Mods/",
+            "Mods//aircraft",
         ):
             with self.subTest(prefix=prefix), self.assertRaises(PackageError):
                 PackageSchema("custom", 1, "Valid", TargetProfile.GENERIC, prefix)

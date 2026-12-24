@@ -56,7 +56,9 @@ BUILTIN_SCHEMAS = (
     _dcs("missions", "Missions (Saved Games)", "Missions"),
     _dcs("scripts", "Scripts (Saved Games)", "Scripts"),
     _dcs(
-        "terrain-module", "Terrain module (installation)", "Mods/terrains",
+        "terrain-module",
+        "Terrain module (installation)",
+        "Mods/terrains",
         TargetProfile.INSTALLATION,
     ),
 )

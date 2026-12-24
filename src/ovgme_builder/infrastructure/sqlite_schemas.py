@@ -31,9 +31,8 @@ class SQLiteSchemaRecords:
 
     def list(self) -> tuple[PackageSchema, ...]:
         return tuple(
-            _schema(row) for row in self._db.execute(
-                "SELECT * FROM package_schemas ORDER BY id, version"
-            )
+            _schema(row)
+            for row in self._db.execute("SELECT * FROM package_schemas ORDER BY id, version")
         )
 
     def get(self, schema_id: str, version: int) -> PackageSchema:
