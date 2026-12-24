@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "forms.html" import token with context %}
+{% block title %}Delete schema version{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.schema_manager') }}">← Schema Manager</a>
+<h1 class="mt-2">Delete schema version</h1>
+<form class="card p-3" method="post" action="{{ url_for('web.schema_delete', schema_id=source.id, version=source.version) }}">
+  {{ token() }}
+  <p><strong>{{ source.label }}</strong> · {{ source.id }} · Version {{ source.version }}</p>
+  <p>Delete this version from the catalog. Versions referenced by project revisions cannot be deleted. Its identity cannot be reused; other versions and project files are unchanged.</p>
+  <label class="form-check-label mb-3"><input class="form-check-input me-2" type="checkbox" name="confirm" value="yes" required>Delete this schema version.</label>
+  <div class="d-flex gap-2">
+    <button class="btn btn-danger" type="submit">Delete version</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('web.schema_manager') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

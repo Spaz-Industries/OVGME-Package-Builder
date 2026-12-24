@@ -660,3 +660,38 @@ def test_batch_duplicate_workflow(live_url: str) -> None:
             expect(page.locator(".project-card")).to_have_count(4)
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_schema_manager_lifecycle(live_url: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("link", name="Schema Manager", exact=True).last.click()
+            expect(page.get_by_role("heading", name="Schema Manager")).to_be_visible()
+            builtin = page.get_by_role("row").filter(has_text="builtin-dcs-aircraft")
+            expect(builtin.get_by_role("link", name="Edit")).to_have_count(0)
+            builtin.get_by_role("link", name="Duplicate").click()
+            expect(page.get_by_label("Relative prefix (optional)")).to_have_value("Mods/aircraft")
+            page.get_by_label("Schema ID").fill("aircraft-copy")
+            page.get_by_label("Schema label").fill("Aircraft copy")
+            page.get_by_role("button", name="Save schema").click()
+            custom = page.get_by_role("row").filter(has_text="aircraft-copy")
+            expect(custom).to_have_count(1)
+            custom.get_by_role("link", name="Edit").click()
+            page.get_by_label("Relative prefix (optional)").fill("Mods/custom")
+            page.get_by_role("button", name="Save new version").click()
+            expect(custom).to_have_count(2)
+            older = custom.filter(has_text="Mods/aircraft")
+            older.get_by_role("link", name="Delete").click()
+            page.get_by_label("Delete this schema version.").check()
+            page.get_by_role("button", name="Delete version").click()
+            expect(custom).to_have_count(1)
+            expect(custom).to_contain_text("Mods/custom")
+            expect(builtin).to_contain_text("Mods/aircraft")
+        finally:
+            browser.close()

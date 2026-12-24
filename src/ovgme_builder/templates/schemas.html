@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Schema Manager{% endblock %}
+{% block content %}
+<section class="dashboard-heading">
+  <div>
+    <a class="back-link small" href="{{ url_for('web.home') }}">← Projects</a>
+    <h1 class="mt-2">Schema Manager</h1>
+    <p class="text-body-secondary mb-0">Define reusable relative package layouts. Managing schemas does not move files or deploy packages.</p>
+  </div>
+  <a class="btn btn-primary" href="{{ url_for('web.schema_new') }}">+ New schema</a>
+</section>
+<div class="table-responsive">
+  <table class="table align-middle">
+    <thead><tr><th scope="col">Schema</th><th scope="col">Version</th><th scope="col">Destination profile</th><th scope="col">Relative prefix</th><th scope="col">Actions</th></tr></thead>
+    <tbody>
+    {% for schema in schemas %}
+    <tr>
+      <td><strong>{{ schema.label }}</strong><div class="small text-body-secondary text-break">{{ schema.id }} · {{ 'Built-in (read-only)' if schema.builtin else 'Custom' }}</div></td>
+      <td>{{ schema.version }}</td>
+      <td>{{ schema.target.label }}</td>
+      <td>{% if schema.prefix %}<code class="text-break">{{ schema.prefix }}</code>{% else %}<span class="text-body-secondary">Unchanged</span>{% endif %}</td>
+      <td><div class="d-flex flex-wrap gap-2">
+        {% if not schema.builtin and schema.version == latest[schema.id] %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('web.schema_edit_page', schema_id=schema.id, version=schema.version) }}">Edit</a>{% endif %}
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.schema_duplicate_page', schema_id=schema.id, version=schema.version) }}">Duplicate</a>
+        {% if not schema.builtin %}<a class="btn btn-sm btn-outline-danger" href="{{ url_for('web.schema_delete_page', schema_id=schema.id, version=schema.version) }}">Delete</a>{% endif %}
+      </div></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="small text-body-secondary">Editing creates a new version; older versions remain available. Duplicate any version to create an independent custom schema.</p>
+{% endblock %}

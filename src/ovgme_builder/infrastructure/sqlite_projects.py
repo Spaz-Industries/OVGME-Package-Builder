@@ -20,9 +20,13 @@ from ovgme_builder.domain.project import (
 )
 from ovgme_builder.domain.templates import PackageTemplate, TemplateNotFound, TemplateSummary
 from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
-from ovgme_builder.infrastructure.sqlite_schemas import SQLiteSchemaRecords, create_schemas
+from ovgme_builder.infrastructure.sqlite_schemas import (
+    SQLiteSchemaRecords,
+    add_schema_lifecycle,
+    create_schemas,
+)
 
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 _TARGET_VALUES = ", ".join(f"'{profile.value}'" for profile in TargetProfile)
 _CREATE_PROJECTS = f"""
 CREATE TABLE projects (
@@ -363,12 +367,14 @@ class SQLiteProjectRepository:
                 if version in (1, 2):
                     _create_workspace(connection)
                 _create_revisions(connection)
-            elif version not in (4, 5, _SCHEMA_VERSION):
+            elif version not in (4, 5, 6, _SCHEMA_VERSION):
                 raise PackageError(f"Unsupported project database schema version: {version}")
             if version < 5:
                 _create_templates(connection)
-            if version < _SCHEMA_VERSION:
+            if version < 6:
                 create_schemas(connection)
+            if version < _SCHEMA_VERSION:
+                add_schema_lifecycle(connection)
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     @contextmanager

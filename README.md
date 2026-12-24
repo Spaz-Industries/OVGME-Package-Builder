@@ -303,6 +303,21 @@ access after one hour and is cleaned on normal server exit. A forced process
 termination can leave temporary files. Batch progress is session-scoped and
 not persisted across application restarts; committed duplicate projects remain.
 
+## Schema Manager (package layout schemas)
+
+Open **Schema Manager** from the dashboard or File menu. A layout schema defines
+a destination profile and a relative payload prefix, not an actual installation
+directory. Built-in presets are read-only; use **Duplicate** to copy one into
+an independent custom schema or choose **New schema**.
+
+Custom IDs are permanent lowercase identifiers. Editing the latest available
+version creates a new immutable version; the previous definition remains
+available. Duplicate any version under a new ID. Delete an unreferenced custom
+version only after confirming; deleted identities and version numbers remain
+reserved and cannot be reused. Versions referenced by project revisions cannot
+be deleted. Schema Manager does not assign layouts to projects, rewrite payloads,
+change ZIPs or deploy files. Confirmed schema-aware mapping arrives in Phase 3.
+
 ## Quality gates
 
 Run these commands from the repository root after installing the dev extra:
