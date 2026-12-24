@@ -271,7 +271,7 @@ template, create a new one from the desired settings or revision; delete
 unneeded templates only after confirming. Deleting a template never deletes
 projects created from it.
 
-Templates live in the existing project SQLite database (schema v5); migration
+Templates live in the existing project SQLite database (introduced in schema v5); migration
 preserves existing projects, deployments, and revision history. The library
 is paginated; folder skeletons, metadata, and the resulting draft are checked
 against existing package path and resource limits. Templates do not require

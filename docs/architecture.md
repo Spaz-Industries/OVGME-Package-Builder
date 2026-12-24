@@ -43,7 +43,7 @@ Phase 1 adds domain path/metadata/limit policies, typed application operation po
 
 ## ADR-002 — Destination profiles and storage
 
-Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line text; it becomes a destination only after explicit local confirmation and independent filesystem validation. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v5 is initialized transactionally; v1–v4 upgrades add the independent package template catalog; v1/v2 upgrades create deployment and settings tables; v1/v2/v3 upgrades seed immutable revision history from the current row; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
+Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line text; it becomes a destination only after explicit local confirmation and independent filesystem validation. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v6 is initialized transactionally; v1–v5 upgrades add the layout schema catalog; v1–v4 upgrades add the independent package template catalog; v1/v2 upgrades create deployment and settings tables; v1/v2/v3 upgrades seed immutable revision history from the current row; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
 
 ## ADR-003 — Deployment and security boundary
 
@@ -87,7 +87,7 @@ extraction. Do not expose these storage APIs directly to hosted users.
 
 **Accepted:** Local SQLite is the source of truth for project identity, metadata,
 timestamps, optimistic revision and a generated payload snapshot ID. The schema is
-at `PRAGMA user_version = 5`; creation and v1–v4 migrations are transactional, and unknown
+at `PRAGMA user_version = 6`; creation and v1–v5 migrations are transactional, and unknown
 schema versions fail closed. Do not use absolute filesystem or client paths as primary keys.
 
 ```text
@@ -251,3 +251,29 @@ and row publication use the same transaction and recovery rules as project
 creation. The template library reads paged summaries without loading every
 folder list. All folder paths are revalidated using the same path index and
 archive limits before project publication.
+
+
+## Package layout schema catalog — Epic #44, Phase 1
+
+A layout schema is separate from the destination root and from a package template
+(which is a reusable draft folder skeleton). A schema has a stable ID, positive
+immutable version, label, destination profile and Windows-safe relative payload
+prefix. The empty prefix means no added hierarchy. IDs starting with
+`builtin-` are reserved for static definitions, and older versions must be
+retained when changing built-ins. Custom versions are insert-only in a separate
+SQLite table; duplicate versions cannot overwrite an existing definition.
+
+Initial built-ins include DCS Saved Games aircraft (`Mods/aircraft`), liveries,
+missions and scripts, DCS installation terrain modules (`Mods/terrains`), and
+generic unchanged layout. These are narrowly scoped presets, not blanket rules
+for arbitrary or mixed mods. The catalog alone does not classify or move files.
+The later mapping workflow must confirm ambiguous source/destination layouts,
+preserve the archive wrapper and validate the complete canonical tree with
+existing path and collision policies. Deployment and export will use the same
+published revision. A schema change must never rewrite an installed manifest.
+
+Phase 1 composes the catalog as `ovgme_schemas` in the app factory and migrates
+existing databases transactionally to v6 without touching payloads, project
+revisions, templates or deployment journals. User-facing schema management and
+project/revision assignment, normalization and deployment integration are
+subsequent phases; existing behavior remains unchanged until then.

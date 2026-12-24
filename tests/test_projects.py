@@ -335,7 +335,7 @@ def test_migrate_v1_preserves_existing_project_and_payload(
     assert (storage.path(payload_id) / "original.txt").read_bytes() == b"legacy"
     assert service(tmp_path).get(project_id) == existing
     with connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert db.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
     generic = projects.create(PackageMetadata("Generic Mod", TargetProfile.GENERIC))
     assert generic.metadata.target == TargetProfile.GENERIC
