@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ovgme-package-builder"
 version = "0.3.0"
-description = "Create OvGME-compatible mod packages for any application."
+description = "BIFROST VECTOR — universal package and deployment manager with OvGME compatibility."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -13,6 +13,7 @@ license-files = ["LICENSE"]
 dependencies = ["Flask>=3.1,<4", "stream-zip>=0.0.84,<0.1", "waitress>=3.0.2,<4", "filelock>=3.16,<4"]
 
 [project.scripts]
+bifrost-vector = "ovgme_builder.desktop:main"
 ovgme-builder = "ovgme_builder.desktop:main"
 
 [project.optional-dependencies]
@@ -33,7 +34,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-ovgme_builder = ["templates/*.html", "static/*.css", "static/*.js", "static/vendor/*"]
+ovgme_builder = ["templates/*.html", "static/*.css", "static/*.js", "static/vendor/*", "static/brand/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

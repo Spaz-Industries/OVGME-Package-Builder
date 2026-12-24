@@ -35,7 +35,11 @@ def test_browser_startup(live_url: str) -> None:
         try:
             page = browser.new_page()
             page.goto(live_url)
-            expect(page.get_by_role("heading", name="OVGME Package Builder")).to_be_visible()
+            expect(page.get_by_role("heading", name="BIFROST VECTOR")).to_be_visible()
+            expect(page).to_have_title("BIFROST VECTOR")
+            logo = page.locator("img.brand-mark")
+            expect(logo).to_be_visible()
+            assert logo.evaluate("(img) => img.complete && img.naturalWidth > 0")
             response = page.request.get(f"{live_url}/health")
             assert response.ok
             assert response.json() == {"status": "ok"}
@@ -178,7 +182,7 @@ def test_dashboard_editor_package_workflow(live_url: str, tmp_path: Path) -> Non
             modal = page.get_by_role("dialog", name="Delete project")
             modal.get_by_label("Confirm deletion").check()
             modal.get_by_role("button", name="Delete project").click()
-            expect(page.get_by_role("heading", name="OVGME Package Builder")).to_be_visible()
+            expect(page.get_by_role("heading", name="BIFROST VECTOR")).to_be_visible()
             page.get_by_role("button", name="Import ZIP").click()
             modal = page.get_by_role("dialog", name="Import OvGME package")
             modal.get_by_label("OvGME ZIP file").set_input_files(str(archive))
@@ -252,7 +256,7 @@ def test_legacy_library_menu_and_local_deployment(
             page.goto(live_url)
             page.get_by_text("Help", exact=True).click()
             page.get_by_role("link", name="About").click()
-            expect(page.get_by_role("heading", name="About OVGME Package Builder")).to_be_visible()
+            expect(page.get_by_role("heading", name="About BIFROST VECTOR")).to_be_visible()
             expect(
                 page.get_by_text(f"Version {package_version('ovgme-package-builder')}", exact=False)
             ).to_be_visible()

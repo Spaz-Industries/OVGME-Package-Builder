@@ -15,9 +15,9 @@ from urllib.request import ProxyHandler, build_opener
 
 from ovgme_builder import create_app
 from ovgme_builder.app_version import application_version
+from ovgme_builder.branding import APP_LOGO, APP_NAME
 from ovgme_builder.desktop_server import LocalServer
 from ovgme_builder.desktop_workspace import (
-    APP_DIRECTORY,
     Workspace,
     desktop_state_root,
     save_workspace,
@@ -34,7 +34,7 @@ def _notify(message: str) -> None:
     if sys.platform == "win32":  # Native error dialog also works in a windowed EXE.
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, message, APP_DIRECTORY, 0x40)
+        ctypes.windll.user32.MessageBoxW(None, message, APP_NAME, 0x40)
     else:
         print(message, file=sys.stderr)
 
@@ -64,7 +64,7 @@ def _native_window(server: LocalServer, state: Path) -> None:
     webview.settings["ALLOW_FILE_URLS"] = False
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     window = webview.create_window(
-        APP_DIRECTORY, server.url, width=1440, height=900, min_size=(800, 600)
+        APP_NAME, server.url, width=1440, height=900, min_size=(800, 600)
     )
     if window is None:
         raise RuntimeError("Could not create a desktop window.")
@@ -134,7 +134,8 @@ def smoke_test(report: Path) -> None:
             opener = build_opener(ProxyHandler({}))
             for path, marker in (
                 ("health", b'"status":"ok"'),
-                ("", b"OVGME Package Builder"),
+                ("", APP_NAME.encode()),
+                (f"static/{APP_LOGO}", b"\x89PNG\r\n\x1a\n"),
                 ("about", f"Version {version} ".encode()),
                 ("static/app.css", b".project-card"),
                 ("static/app.js", b"initDeploymentProgress"),
@@ -144,12 +145,12 @@ def smoke_test(report: Path) -> None:
                     if response.status != 200 or marker not in response.read():
                         raise RuntimeError(f"Frozen desktop smoke check failed: {path}")
     report.write_text(
-        json.dumps({"status": "ok", "checks": 6, "version": version}), encoding="utf-8"
+        json.dumps({"status": "ok", "checks": 7, "version": version}), encoding="utf-8"
     )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=APP_DIRECTORY)
+    parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument("--browser", action="store_true", help="Open the default browser instead.")
     parser.add_argument(
         "--adopt-workspace", type=Path, help="Use an existing workspace in place on first launch."

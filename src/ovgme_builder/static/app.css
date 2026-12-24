@@ -27,10 +27,11 @@ button, input, select, textarea { font: inherit; }
 .min-width-0 { min-width: 0; }
 .app-header { height: 65px; background: var(--app-surface); border-bottom: 1px solid var(--app-line); display: flex; align-items: center; justify-content: space-between; padding: 0 clamp(16px, 3vw, 44px); gap: 12px; }
 .brand { display: inline-flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 700; text-decoration: none; color: var(--app-text); letter-spacing: -.35px; }
-.brand-secondary { font-weight: 500; color: var(--app-muted); }
-.brand-mark, .package-symbol { display: grid; place-items: center; flex-shrink: 0; width: 37px; height: 37px; border-radius: 9px; background: #1766be; color: #fff; box-shadow: 0 4px 12px #0067c625; }
-.brand-mark > span, .package-symbol > span { width: 19px; height: 21px; border: 2px solid currentColor; border-radius: 3px; position: relative; }
-.brand-mark > span::before, .package-symbol > span::before { content: ""; position: absolute; left: 50%; top: -2px; height: 11px; width: 5px; border: 1px solid currentColor; transform: translateX(-50%); }
+.brand-mark { display: block; flex-shrink: 0; width: 40px; height: 40px; border-radius: 10px; }
+.brand-about { display: block; flex-shrink: 0; width: 96px; height: 96px; border-radius: 16px; }
+.package-symbol { display: grid; place-items: center; flex-shrink: 0; width: 37px; height: 37px; border-radius: 9px; background: #1766be; color: #fff; box-shadow: 0 4px 12px #0067c625; }
+.package-symbol > span { width: 19px; height: 21px; border: 2px solid currentColor; border-radius: 3px; position: relative; }
+.package-symbol > span::before { content: ""; position: absolute; left: 50%; top: -2px; height: 11px; width: 5px; border: 1px solid currentColor; transform: translateX(-50%); }
 .header-actions { display: flex; align-items: center; gap: 20px; }
 .header-actions .nav-link { color: var(--app-muted); font-size: .9rem; }
 .app-main { width: min(1360px, 100%); padding: 36px clamp(16px, 3vw, 44px) 50px; margin: 0 auto; flex: 1; }
@@ -129,7 +130,7 @@ button.entry-name:hover { color: var(--app-accent); text-decoration: underline; 
 }
 @media (max-width: 670px) {
   .app-header { height: auto; padding: 12px 16px; }
-  .brand-secondary { display: none; }
+  .brand { font-size: 15px; gap: 8px; }
   .header-actions { gap: 10px; }
   .dashboard-heading, .editor-heading { flex-direction: column; align-items: stretch; gap: 16px; }
   .editor-layout { grid-template-columns: minmax(0, 1fr); }

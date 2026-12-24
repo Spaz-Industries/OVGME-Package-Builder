@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "forms.html" import token, target_select, dialog_heading, submission, submission_progress with context %}
-{% block title %}Legacy package library · OVGME Package Builder<dialog class="app-dialog" id="legacy-import-progress" aria-labelledby="legacy-import-progress-title">
+{% block title %}Legacy package library · {{ app_name }}<dialog class="app-dialog" id="legacy-import-progress" aria-labelledby="legacy-import-progress-title">
   <div class="dialog-header"><h2 class="h5 mb-0" id="legacy-import-progress-title">Importing selected packages</h2></div>
   <div class="dialog-body">
     <p>Large packages may take a while to validate and copy. Please wait until import finishes.</p>

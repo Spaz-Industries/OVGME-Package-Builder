@@ -38,6 +38,7 @@ from ovgme_builder.application.merge_sessions import MergeSessions
 from ovgme_builder.application.projects import ProjectService
 from ovgme_builder.application.repair_sessions import RepairSessions
 from ovgme_builder.application.schemas import SchemaCatalog
+from ovgme_builder.branding import APP_DESCRIPTION, APP_LOGO, APP_NAME, APP_TAGLINE
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.merge import map_entries
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
@@ -105,6 +106,10 @@ def _claim_submission() -> Iterator[Submission]:
 @bp.context_processor
 def _template_context() -> dict[str, object]:
     return {
+        "app_name": APP_NAME,
+        "app_description": APP_DESCRIPTION,
+        "app_tagline": APP_TAGLINE,
+        "app_logo": APP_LOGO,
         "csrf_token": _csrf_token,
         "submission_token": _issue_submission,
         "archive_limits": _limits(),
