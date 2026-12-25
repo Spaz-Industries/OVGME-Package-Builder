@@ -63,7 +63,8 @@ def test_referenced_version_cannot_be_deleted(tmp_path: Path) -> None:
     with connect(path) as database:
         database.execute("PRAGMA foreign_keys = ON")
         database.execute(
-            "INSERT INTO project_revision_schemas VALUES (?, ?, ?, ?)",
+            "INSERT INTO project_revision_schemas "
+            "(project_id, revision, schema_id, schema_version) VALUES (?, ?, ?, ?)",
             (project.id.hex, project.revision, CUSTOM.id, CUSTOM.version),
         )
     with pytest.raises(SchemaConflict, match="referenced"):
@@ -85,7 +86,7 @@ def test_migration_from_v6_preserves_catalog(tmp_path: Path) -> None:
     reopened = SchemaCatalog(SQLiteProjectRepository(path))
     assert reopened.get(CUSTOM.id, 1) == CUSTOM
     with connect(path) as database:
-        assert database.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert database.execute("PRAGMA user_version").fetchone()[0] == 8
     reopened.delete(CUSTOM.id, 1)
     assert CUSTOM not in reopened.list()
 
