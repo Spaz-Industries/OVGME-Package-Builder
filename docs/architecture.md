@@ -43,7 +43,7 @@ Phase 1 adds domain path/metadata/limit policies, typed application operation po
 
 ## ADR-002 — Destination profiles and storage
 
-Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line text; it becomes a destination only after explicit local confirmation and independent filesystem validation. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v7 is initialized transactionally; v1–v6 upgrades add schema lifecycle and revision-reference storage; v1–v5 upgrades add the layout schema catalog; v1–v4 upgrades add the independent package template catalog; v1/v2 upgrades create deployment and settings tables; v1/v2/v3 upgrades seed immutable revision history from the current row; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
+Store a generated UUID project ID, display name, canonical archive stem, version, author, description, target profile, created/updated timestamps and revision. Profile is one of the centralized `TargetProfile` presets (`generic`, `saved_games`, `installation`, `msfs_community`); optional user-defined destination name and base-directory reference belong to the project-only `DestinationDetails` value object. Neither is ZIP metadata. The base-directory reference is bounded, single-line text; it becomes a destination only after explicit local confirmation and independent filesystem validation. The package engine remains independent of application, profile labels, and actual destination paths. The generic preset plus a custom name/reference supports arbitrary applications without code changes. SQLite holds metadata, not large BLOBs. Store payload under an application-controlled data root keyed by server-generated IDs; use staging and atomic promotion for import/build. Transactions, cleanup of orphaned staging data and optimistic revision checks must be tested. Do not persist absolute user paths in the archive. SQLite schema v8 is initialized transactionally; v1–v7 upgrades add mapping provenance; v1–v6 upgrades add schema lifecycle and revision-reference storage; v1–v5 upgrades add the layout schema catalog; v1–v4 upgrades add the independent package template catalog; v1/v2 upgrades create deployment and settings tables; v1/v2/v3 upgrades seed immutable revision history from the current row; v1 is rebuilt in the existing locked transaction to widen the target constraint and add the two optional reference fields. Existing project/payload IDs, metadata, revisions and timestamps are preserved; no payload files are rewritten. The archive stem is derived from the single validated metadata name, not stored twice.
 
 ## ADR-003 — Deployment and security boundary
 
@@ -329,3 +329,39 @@ Phase 3B must require user confirmation, stage bytes safely, revalidate the
 preview against the current source, and atomically publish the canonical
 revision with the pinned schema and mapping provenance. Phase 3A does not
 change existing import, editor, export or deployment behavior.
+
+
+### Schema-aware ZIP import and repair — Epic #44, Phase 3B
+
+The existing inspection/repair wizard is also the schema-aware import flow for
+ordinary or OvGME ZIPs. Quick OvGME import stays unchanged. CRC-checked archive
+staging, file safety checks, limits, cancellation and one-time review keys are
+shared with the existing repair workflow. Users select an archive payload root,
+optional metadata exclusions, a schema version and (when needed) explicit
+subtree mappings. A single-root suggestion must be accepted explicitly; mixed
+layouts require exact mappings and unresolved previews cannot be published.
+
+The domain repair planner delegates to Phase 3A, materializes implicit parent
+directories with shared path validation, and validates the completed archive
+against size/count limits. The review shows every original-to-deployment path,
+schema version, final archive entries and excluded entries. Selected profile
+must match the schema; the configured base directory is never rewritten.
+
+The staged archive is fingerprinted with SHA-256. For ready schema previews,
+a deterministic staged-payload fingerprint binds the review to paths, entry
+types, sizes and file bytes. Publication rescans the private stage and verifies
+its fingerprint before writing the new payload; existing snapshot validation
+checks the full copied canonical plan. Cancellation and stale or repeated
+review keys cannot produce duplicate projects. Source ZIPs and existing
+projects or deployed manifests are never modified.
+
+SQLite v8 adds a nullable provenance JSON column to the existing
+`project_revision_schemas` table. A successful schema import records immutable
+schema ID/version, source filename/hash, selected root, rules, exclusions,
+per-path decisions and payload fingerprint together with the new project's
+revision 1 in the existing IMMEDIATE transaction. Schema availability and
+definition equality are rechecked inside that transaction, so a retired or
+invalid schema cannot leave a published project. Old revisions retain their
+records; mapping propagation for subsequent editor/revision operations is
+Phase 3C. Existing exports consume the new project's committed canonical tree
+without a second mapping pass.
