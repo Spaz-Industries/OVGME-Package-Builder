@@ -56,6 +56,15 @@
   <aside class="editor-panel properties-panel" aria-labelledby="properties-title">
     <div class="panel-header"><h2 id="properties-title">Package properties</h2></div>
     <div class="properties-content">
+      <section class="mb-3" aria-label="Layout schema">
+        <div class="d-flex justify-content-between align-items-center gap-2">
+          <strong class="small">Layout schema</strong>
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.project_layout', project_id=project.id) }}">Review layout</a>
+        </div>
+        {% if view.schema %}<p class="small text-body-secondary mb-1">{{ view.schema.label }} · v{{ view.schema.version }}</p>
+        <p class="small text-body-secondary mb-0">Required path: <code>{{ view.schema.prefix or '(unchanged)' }}</code></p>
+        {% else %}<p class="small text-body-secondary mb-0">Unassigned — generic layout.</p>{% endif %}
+      </section>
       <form method="post" action="{{ url_for('web.metadata', project_id=project.id) }}">{{ revision(project) }}{{ metadata_fields(project.metadata, 'edit', project.destination) }}<button class="btn btn-primary w-100" type="submit">Save properties</button></form>
       <section class="preview-section" aria-labelledby="preview-title">
         <div class="d-flex justify-content-between align-items-center gap-2"><h2 id="preview-title">Package preview</h2>{% if view.plan %}<span class="validation-tag validation-ok">Ready</span>{% else %}<span class="validation-tag validation-warning">Draft</span>{% endif %}</div>

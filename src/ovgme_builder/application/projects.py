@@ -4,6 +4,7 @@ from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from logging import getLogger
 from pathlib import Path
 from typing import IO, Protocol
@@ -14,12 +15,13 @@ from ovgme_builder.application.revisions import compare_payloads
 from ovgme_builder.domain.comparison import Change, ComparisonRow
 from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
 from ovgme_builder.domain.limits import ArchiveLimits
-from ovgme_builder.domain.merge import MergePreview, validate_mapping
+from ovgme_builder.domain.merge import MergePreview, map_entries, validate_mapping
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
-from ovgme_builder.domain.repair import RepairPreview
+from ovgme_builder.domain.repair import RepairPreview, plan_repair
 from ovgme_builder.domain.revisions import RevisionComparison, RevisionHistory
+from ovgme_builder.domain.schema_mapping import RootMapping, validate_canonical_layout
 from ovgme_builder.domain.schemas import PackageSchema
 from ovgme_builder.domain.templates import (
     PackageTemplate,
@@ -44,6 +46,9 @@ class ProjectRecords(Protocol):
     def delete_template(self, template_id: UUID) -> None: ...
     def live_payload_ids(self) -> set[UUID]: ...
     def insert(self, project: Project) -> None: ...
+    def schema_for(self, project: Project) -> PackageSchema | None: ...
+    def inherit_schema(self, source: Project, destination: Project) -> None: ...
+    def has_deployment(self, project_id: UUID) -> bool: ...
     def record_schema(
         self, project: Project, schema: PackageSchema, provenance: dict[str, object]
     ) -> None: ...
@@ -94,6 +99,7 @@ class ProjectView:
     entries: tuple[PayloadEntry, ...]
     plan: PackagePlan | None
     validation_error: str | None
+    schema: PackageSchema | None = None
 
 
 class ProjectService:
@@ -118,6 +124,17 @@ class ProjectService:
     def get(self, project_id: UUID) -> Project:
         with self._repository.transaction() as records:
             return records.get(project_id)
+
+    def schema(self, project_id: UUID) -> PackageSchema | None:
+        with self._repository.transaction() as records:
+            return records.schema_for(records.get(project_id))
+
+    def _validate_bound(self, records: ProjectRecords, source: Project, snapshot: Project) -> None:
+        schema = records.schema_for(source)
+        if schema is not None:
+            validate_canonical_layout(
+                snapshot.metadata, schema, self._storage.entries(snapshot.payload_id)
+            )
 
     def create(
         self, metadata: PackageMetadata, *, destination: DestinationDetails | None = None
@@ -208,7 +225,8 @@ class ProjectService:
         with self._mutation() as records:
             current = _checked(records, project_id, revision)
             updated = _next_revision(current, metadata=metadata, destination=destination)
-            records.update(updated, revision)
+            self._validate_bound(records, current, updated)
+            _publish_inherited(records, current, updated, revision)
             return updated
 
     def history(self, project_id: UUID, offset: int = 0) -> RevisionHistory:
@@ -217,7 +235,12 @@ class ProjectService:
         with self._repository.transaction() as records:
             current = records.get(project_id)
             revisions = records.revisions(project_id, offset, 51)
-            return RevisionHistory(current, revisions[:50], len(revisions) > 50)
+            return RevisionHistory(
+                current,
+                revisions[:50],
+                len(revisions) > 50,
+                {item.revision: records.schema_for(item) for item in revisions[:50]},
+            )
 
     def compare_revision(self, project_id: UUID, revision: int) -> RevisionComparison:
         with self._repository.transaction() as records:
@@ -237,6 +260,37 @@ class ProjectService:
             )
             return RevisionComparison(current, selected, rows)
 
+    def map_update(
+        self,
+        project_id: UUID,
+        revision: int,
+        entries: tuple[PayloadEntry, ...],
+        source: str,
+        destination: str,
+    ) -> dict[str, PayloadEntry]:
+        """Use the same normalization planner for schema-bound ZIP/folder updates."""
+        with self._repository.transaction() as records:
+            project = _checked(records, project_id, revision)
+            schema = records.schema_for(project)
+            if schema is None:
+                return map_entries(entries, source, destination)
+            rules = (RootMapping("", destination),) if destination else ()
+            preview = plan_repair(
+                entries,
+                source,
+                (),
+                project.metadata,
+                self._limits,
+                project.destination,
+                schema=schema,
+                rules=rules,
+                allow_draft=True,
+            )
+            if not preview.draft and preview.plan is None:
+                assert preview.layout is not None
+                raise PackageError("; ".join(preview.layout.errors))
+            return preview.selected
+
     def merge_preview(
         self,
         project_id: UUID,
@@ -252,6 +306,9 @@ class ProjectService:
             entries = self._storage.entries(current.payload_id)
             validate_mapping(entries, incoming, max_entries)
             mapped = tuple(replace(entry, path=path) for path, entry in incoming.items())
+            schema = records.schema_for(current)
+            validate_canonical_layout(current.metadata, schema, entries)
+            validate_canonical_layout(current.metadata, schema, mapped)
             rows = compare_payloads(
                 entries,
                 mapped,
@@ -276,9 +333,10 @@ class ProjectService:
             self._storage.write_merge(
                 current.payload_id, updated.payload_id, staged, selected, progress
             )
-            self._packages.preview(self._storage.path(updated.payload_id), metadata)
+            plan = self._packages.preview(self._storage.path(updated.payload_id), metadata)
+            validate_canonical_layout(metadata, records.schema_for(current), plan.entries)
             progress.commit()
-            records.update(updated, revision)
+            _publish_inherited(records, current, updated, revision)
             return updated
 
     def repair_package(
@@ -305,6 +363,96 @@ class ProjectService:
                 records.record_schema(project, preview.layout.schema, preview.provenance())
             return project
 
+    def _layout_review(
+        self,
+        records: ProjectRecords,
+        project: Project,
+        schema: PackageSchema,
+        rules: tuple[RootMapping, ...],
+    ) -> RepairPreview:
+        if records.has_deployment(project.id):
+            raise PackageError("Remove the existing deployment before changing the layout schema")
+        entries = self._storage.entries(project.payload_id)
+        preview = plan_repair(
+            entries,
+            "",
+            (),
+            project.metadata,
+            self._limits,
+            project.destination,
+            schema=schema,
+            rules=rules,
+            allow_draft=True,
+        )
+        if preview.plan is None:
+            return preview
+        digest = sha256()
+        for entry in entries:
+            if not entry.directory:
+                digest.update(self._storage.digest(project.payload_id, entry).encode("ascii"))
+        return replace(preview, payload_digest=digest.hexdigest())
+
+    def layout_preview(
+        self,
+        project_id: UUID,
+        revision: int,
+        schema: PackageSchema,
+        rules: tuple[RootMapping, ...],
+    ) -> tuple[Project, RepairPreview]:
+        with self._repository.transaction() as records:
+            project = _checked(records, project_id, revision)
+            return project, self._layout_review(records, project, schema, rules)
+
+    def apply_layout(
+        self,
+        project_id: UUID,
+        revision: int,
+        schema: PackageSchema,
+        rules: tuple[RootMapping, ...],
+        expected_review: str,
+    ) -> Project:
+        with self._mutation() as records:
+            current = _checked(records, project_id, revision)
+            preview = self._layout_review(records, current, schema, rules)
+            if layout_review_key(current, preview) != expected_review:
+                raise RevisionConflict("Layout or source changed; review the package again")
+            if not preview.draft:
+                preview.require_plan()
+            updated = _next_revision(current)
+            expected_entries = tuple(
+                PayloadEntry(path, entry.directory, entry.size)
+                for path, entry in sorted(preview.selected.items())
+            )
+            if expected_entries != self._storage.entries(current.payload_id):
+                updated = replace(updated, payload_id=uuid4())
+                self._storage.write_repair(
+                    updated.payload_id,
+                    self._storage.path(current.payload_id),
+                    preview.selected,
+                    NO_PROGRESS,
+                )
+            actual_entries = self._storage.entries(updated.payload_id)
+            if actual_entries != expected_entries:
+                raise PackageError("Repaired payload differs from the confirmed preview")
+            validate_canonical_layout(updated.metadata, schema, actual_entries)
+            if not preview.draft:
+                actual = self._packages.preview(
+                    self._storage.path(updated.payload_id), updated.metadata
+                )
+                if actual != preview.plan:
+                    raise PackageError("Repaired payload differs from the confirmed preview")
+            records.update(updated, revision)
+            records.record_schema(
+                updated,
+                schema,
+                {
+                    **preview.provenance(),
+                    "source_project": current.id.hex,
+                    "source_revision": revision,
+                },
+            )
+            return updated
+
     def restore_revision(self, project_id: UUID, revision: int, selected: int) -> Project:
         """Publish a new revision referencing the retained payload; never deploy it."""
         with self._mutation() as records:
@@ -317,15 +465,18 @@ class ProjectService:
             restored = _next_revision(
                 current, metadata=previous.metadata, payload_id=previous.payload_id
             )
-            records.update(restored, revision)
+            self._validate_bound(records, previous, restored)
+            _publish_inherited(records, previous, restored, revision)
             return restored
 
     def duplicate(self, project_id: UUID, revision: int) -> Project:
         with self._mutation() as records:
             current = _checked(records, project_id, revision)
             duplicate = _new_project(current.metadata, uuid4(), current.destination)
+            self._validate_bound(records, current, current)
             self._storage.clone(current.payload_id, duplicate.payload_id)
             records.insert(duplicate)
+            records.inherit_schema(current, duplicate)
             return duplicate
 
     def delete(self, project_id: UUID, revision: int) -> None:
@@ -376,7 +527,8 @@ class ProjectService:
             updated = _next_revision(current, payload_id=uuid4())
             self._storage.clone(current.payload_id, updated.payload_id)
             edit(updated.payload_id)
-            records.update(updated, revision)
+            self._validate_bound(records, current, updated)
+            _publish_inherited(records, current, updated, revision)
             return updated
 
     def view(self, project_id: UUID) -> ProjectView:
@@ -384,13 +536,15 @@ class ProjectService:
         with self._repository.transaction() as records:
             project = records.get(project_id)
             entries = self._storage.entries(project.payload_id)
+            schema = records.schema_for(project)
             try:
+                validate_canonical_layout(project.metadata, schema, entries)
                 plan = self._packages.preview(
                     self._storage.path(project.payload_id), project.metadata
                 )
             except PackageError as error:
-                return ProjectView(project, entries, None, str(error))
-            return ProjectView(project, entries, plan, None)
+                return ProjectView(project, entries, None, str(error), schema)
+            return ProjectView(project, entries, plan, None, schema)
 
     def entries(self, project_id: UUID) -> tuple[PayloadEntry, ...]:
         with self._repository.transaction() as records:
@@ -399,12 +553,15 @@ class ProjectService:
     def preview(self, project_id: UUID) -> PackagePlan:
         with self._repository.transaction() as records:
             project = records.get(project_id)
-            return self._packages.preview(self._storage.path(project.payload_id), project.metadata)
+            plan = self._packages.preview(self._storage.path(project.payload_id), project.metadata)
+            validate_canonical_layout(project.metadata, records.schema_for(project), plan.entries)
+            return plan
 
     def export(self, project_id: UUID, revision: int, output: Path) -> Path:
         """Output must be an application-controlled directory, never a client path."""
         with self._repository.transaction() as records:
             project = _checked(records, project_id, revision)
+            self._validate_bound(records, project, project)
             self._storage.external_output(output)
             return self._packages.export(
                 self._storage.path(project.payload_id), project.metadata, output
@@ -470,3 +627,15 @@ def _next_revision(
         revision=project.revision + 1,
         updated_at=max(project.updated_at, datetime.now(UTC)),
     )
+
+
+def layout_review_key(project: Project, preview: RepairPreview) -> str:
+    """Bind confirmation to the immutable source revision and its exact mapping."""
+    return sha256(repr((project, preview)).encode("utf-8")).hexdigest()
+
+
+def _publish_inherited(
+    records: ProjectRecords, source: Project, updated: Project, revision: int
+) -> None:
+    records.update(updated, revision)
+    records.inherit_schema(source, updated)

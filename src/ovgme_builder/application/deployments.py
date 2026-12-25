@@ -17,9 +17,11 @@ from ovgme_builder.domain.deployment_progress import (
     DeploymentCancelled,
     DeploymentProgress,
 )
+from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PackagePlan
 from ovgme_builder.domain.paths import PackageError, windows_key
 from ovgme_builder.domain.project import Project, RevisionConflict
+from ovgme_builder.domain.schema_mapping import validate_canonical_layout
 from ovgme_builder.infrastructure.deployment_files import DeploymentFiles, RemovalChanges
 from ovgme_builder.infrastructure.local_paths import directory, key, overlaps, separate
 
@@ -81,11 +83,13 @@ class DeploymentService:
         storage: ProjectStorage,
         files: DeploymentFiles,
         private: Path,
+        limits: ArchiveLimits | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._files = files
         self._private = private
+        self._limits = limits or ArchiveLimits()
 
     def list(self) -> dict[UUID, Deployment]:
         with self._repository.transaction() as records:
@@ -119,6 +123,8 @@ class DeploymentService:
                 raise PackageError("Remove the existing deployment first.")
             root = self._destination(records, project)
             plan = PackagePlan(project.metadata, entries)
+            validate_canonical_layout(project.metadata, records.schema_for(project), plan.entries)
+            self._limits.check_plan(plan)
             blockers = _conflicts(
                 root,
                 plan,
@@ -157,6 +163,10 @@ class DeploymentService:
                     raise PackageError("Remove the existing deployment first.")
                 root = self._destination(records, project)
                 plan = PackagePlan(project.metadata, self._storage.entries(project.payload_id))
+                validate_canonical_layout(
+                    project.metadata, records.schema_for(project), plan.entries
+                )
+                self._limits.check_plan(plan)
                 conflicts = _conflicts(
                     root,
                     plan,

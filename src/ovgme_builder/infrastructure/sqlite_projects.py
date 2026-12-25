@@ -221,15 +221,45 @@ class SQLiteProjectRecords:
 
         self._record_revision(project)
 
+    def _schema_definition(self, schema_id: str, version: int) -> PackageSchema:
+        for schema in BUILTIN_SCHEMAS:
+            if (schema.id, schema.version) == (schema_id, version):
+                return schema
+        return SQLiteSchemaRecords(self._db).get(schema_id, version)
+
+    def schema_for(self, project: Project) -> PackageSchema | None:
+        row = self._db.execute(
+            "SELECT schema_id, schema_version FROM project_revision_schemas "
+            "WHERE project_id=? AND revision=?",
+            (project.id.hex, project.revision),
+        ).fetchone()
+        if row is None:
+            return None
+        return self._schema_definition(row["schema_id"], row["schema_version"])
+
+    def inherit_schema(self, source: Project, destination: Project) -> None:
+        # Preserve the original mapping provenance, not a claim about subsequent edits.
+        self._db.execute(
+            "INSERT INTO project_revision_schemas "
+            "(project_id, revision, schema_id, schema_version, provenance) "
+            "SELECT ?, ?, schema_id, schema_version, provenance FROM project_revision_schemas "
+            "WHERE project_id=? AND revision=?",
+            (destination.id.hex, destination.revision, source.id.hex, source.revision),
+        )
+
+    def has_deployment(self, project_id: UUID) -> bool:
+        return (
+            self._db.execute(
+                "SELECT 1 FROM deployments WHERE project_id=?", (project_id.hex,)
+            ).fetchone()
+            is not None
+        )
+
     def record_schema(
         self, project: Project, schema: PackageSchema, provenance: dict[str, object]
     ) -> None:
         # Validate the pinned definition in the same IMMEDIATE transaction as publication.
-        if schema.builtin:
-            valid = schema in BUILTIN_SCHEMAS
-        else:
-            valid = SQLiteSchemaRecords(self._db).get(schema.id, schema.version) == schema
-        if not valid:
+        if self._schema_definition(schema.id, schema.version) != schema:
             raise SchemaConflict("Schema definition changed; start a new review")
         self._db.execute(
             "INSERT INTO project_revision_schemas "

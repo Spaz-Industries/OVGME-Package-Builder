@@ -11,7 +11,7 @@ from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails
 from ovgme_builder.domain.schema_mapping import LayoutPlan, RootMapping, plan_layout
 from ovgme_builder.domain.schemas import PackageSchema
-from ovgme_builder.domain.templates import expand_folders
+from ovgme_builder.domain.templates import expand_folders, validate_skeleton
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,7 @@ class RepairPreview:
     filename: str = ""
     source_digest: str = ""
     payload_digest: str = ""
+    draft: bool = False
 
     def require_plan(self) -> PackagePlan:
         if self.plan is None:
@@ -92,10 +93,11 @@ def plan_repair(
     rules: tuple[RootMapping, ...] = (),
     filename: str = "",
     source_digest: str = "",
+    allow_draft: bool = False,
 ) -> RepairPreview:
     if not set(excluded) <= {entry.path for entry in metadata_candidates(entries)}:
         raise PackageError("Only listed root text files may be excluded")
-    mapped = map_entries(entries, source, "")
+    mapped = {} if allow_draft and not entries and not source else map_entries(entries, source, "")
     selected = {path: entry for path, entry in mapped.items() if entry.path not in excluded}
     included = {entry.path for entry in selected.values()}
     ignored = tuple(
@@ -108,12 +110,16 @@ def plan_repair(
             schema,
             (replace(entry, path=path) for path, entry in selected.items()),
             rules=rules,
+            allow_draft=allow_draft,
         )
         selected = _mapped_selection(layout, selected, limits) if layout.ready else {}
     elif rules:
         raise PackageError("Choose a schema before specifying layout rules")
     plan = None
-    if layout is None or layout.ready:
+    draft = layout is not None and layout.draft
+    if draft:
+        validate_skeleton(metadata, tuple(sorted(selected)), limits)
+    elif layout is None or layout.ready:
         plan = PackagePlan(
             metadata,
             tuple(
@@ -133,6 +139,7 @@ def plan_repair(
         rules,
         filename,
         source_digest,
+        draft=draft,
     )
 
 

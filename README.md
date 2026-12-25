@@ -436,3 +436,15 @@ for ordinary ZIPs or OvGME packages that need correction:
 
 The original archive is retained untouched by the application, and no files
 are deployed during import. Normal OvGME quick import is still available.
+
+### Editing schema-bound projects
+
+From a project editor, select **Review layout**. Select a schema matching the
+project's destination profile, preview its paths and confirm to create a new
+revision. Drafts can be assigned a schema before uploading files. Files and
+folders added or merged into a schema-bound package must use canonical
+deployment-relative paths; an invalid edit is rejected without publishing,
+and already-canonical ZIP updates are not prefixed again. The editor and
+revision history show the pinned schema version. Export and deployment use
+the same retained tree. Remove an active deployment before changing its
+package layout; nothing is deployed by the layout review.

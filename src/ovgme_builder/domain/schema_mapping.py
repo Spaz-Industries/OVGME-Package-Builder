@@ -53,10 +53,11 @@ class LayoutPlan:
     suggested_rules: tuple[RootMapping, ...]
     errors: tuple[str, ...]
     package: PackagePlan | None
+    draft: bool = False
 
     @property
     def ready(self) -> bool:
-        return self.package is not None
+        return self.package is not None or self.draft
 
     def require_package(self) -> PackagePlan:
         """Return only a completely validated preview, never a partial tree."""
@@ -173,7 +174,7 @@ def _suggest(entries: tuple[PayloadEntry, ...], prefix: str) -> tuple[RootMappin
 
 
 def _finalize(
-    metadata: PackageMetadata, mappings: tuple[PathMapping, ...]
+    metadata: PackageMetadata, mappings: tuple[PathMapping, ...], *, allow_draft: bool
 ) -> tuple[tuple[PathMapping, ...], tuple[str, ...], PackagePlan | None]:
     """Validate all proposed destinations, collecting conflicts without publishing."""
     index = PathIndex()
@@ -194,6 +195,13 @@ def _finalize(
     if errors:
         return tuple(checked), tuple(errors), None
     entries = tuple(mapping.destination for mapping in checked if mapping.destination is not None)
+    if allow_draft and not any(not entry.directory for entry in entries):
+        try:
+            for entry in entries:
+                path_parts(f"{metadata.name}/{entry.path}")
+        except PackageError as error:
+            return tuple(checked), (str(error),), None
+        return tuple(checked), (), None
     try:
         # Existing package rules also validate the archive wrapper and root metadata namespace.
         package = PackagePlan(metadata, entries)
@@ -209,6 +217,7 @@ def plan_layout(
     *,
     archive_wrapper: str | None = None,
     rules: tuple[RootMapping, ...] = (),
+    allow_draft: bool = False,
 ) -> LayoutPlan:
     """Preview a complete, deterministic mapping without reading or writing files.
 
@@ -228,6 +237,30 @@ def plan_layout(
     mappings = tuple(
         _map_entry(original, entry, indexed_rules, _keys(prefix)) for original, entry in unwrapped
     )
-    checked, errors, package = _finalize(metadata, mappings)
-    suggestions = _suggest(payload, prefix) if not rules and package is None else ()
-    return LayoutPlan(schema, metadata, archive_wrapper, checked, suggestions, errors, package)
+    checked, errors, package = _finalize(metadata, mappings, allow_draft=allow_draft)
+    suggestions = _suggest(payload, prefix) if not rules and errors else ()
+    draft = allow_draft and not errors and package is None
+    return LayoutPlan(
+        schema, metadata, archive_wrapper, checked, suggestions, errors, package, draft
+    )
+
+
+def validate_canonical_layout(
+    metadata: PackageMetadata, schema: PackageSchema | None, entries: Iterable[PayloadEntry]
+) -> None:
+    """Validate committed deployment-relative paths without changing them.
+
+    Empty drafts and ancestor directories are permitted during editing;
+    package/export validation separately requires at least one file.
+    """
+    if schema is None:
+        return
+    if metadata.target != schema.target:
+        raise PackageError("Schema destination profile does not match the package")
+    prefix = _keys(schema.prefix)
+    for entry in entries:
+        if not _canonical(entry, prefix):
+            raise PackageError(
+                f"Path is outside the selected schema ({schema.prefix}): {entry.path!r}. "
+                "Choose a canonical folder or review the package layout."
+            )

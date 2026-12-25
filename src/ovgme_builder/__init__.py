@@ -93,6 +93,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
         storage,
         DeploymentFiles(root, limits),
         root,
+        limits,
     )
     app.extensions["ovgme_deployments"] = deployments
     app.extensions["ovgme_deployment_jobs"] = DeploymentJobs(deployments)

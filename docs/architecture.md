@@ -365,3 +365,36 @@ invalid schema cannot leave a published project. Old revisions retain their
 records; mapping propagation for subsequent editor/revision operations is
 Phase 3C. Existing exports consume the new project's committed canonical tree
 without a second mapping pass.
+
+### Canonical revision lifecycle — Epic #44, Phase 3C
+
+The revision schema reference is read in the same repository transaction as the
+project snapshot. Metadata edits, file/folder mutations, explicit ZIP/folder
+merges, duplication and restoration carry the pinned schema and original
+mapping provenance forward from the source revision (restoration deliberately
+inherits from the selected historical revision, not the current one).
+Historical provenance records the original mapping decision, not a claim that
+subsequent edits have identical paths. No database migration is needed.
+
+All schema-bound publish operations validate relative paths using the same
+schema predicate as the normalization planner. Drafts may be empty and contain
+ancestor directories; an exportable package still requires a file. Existing
+unassigned packages remain compatible. Explicit update mappings run through
+the same planner as ZIP repair: a canonical update stays canonical, and
+attempting to prepend a second schema prefix is rejected rather than repaired
+silently. Mapped parents, archive bounds and path collisions are validated.
+The project preview, ZIP exporter, new-deployment comparison and deployment
+all consume the committed tree; only the ZIP exporter supplies the archive
+wrapper. None reinterprets or relocates payloads. Installed comparison/removal
+continue to use the original manifest; no journal is rewritten.
+
+The editor's Review layout flow can assign a version to a draft, validate an
+existing canonical layout or repair an undeployed package by publishing a new
+revision. The review is timestamp-signed, bound to the source project/revision,
+schema, exact mapping and staged content fingerprints, and rechecked inside
+the publication transaction. Bytes are copied into a private snapshot only
+when paths move; unchanged layouts retain the existing immutable payload.
+Replaying a confirmation or changing the source or mapping fails closed.
+Active deployments block schema changes; removing a deployment still uses the
+original journal. Phase 4 will add the dedicated legacy migration and
+re-deployment experience.

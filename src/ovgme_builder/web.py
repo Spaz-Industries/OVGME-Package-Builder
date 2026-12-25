@@ -26,6 +26,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
+from itsdangerous import BadSignature, TimestampSigner
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from ovgme_builder.app_version import application_version
@@ -35,12 +36,11 @@ from ovgme_builder.application.deployments import DeploymentService
 from ovgme_builder.application.form_submissions import FormSubmissions, Submission
 from ovgme_builder.application.legacy_archives import LegacyArchives
 from ovgme_builder.application.merge_sessions import MergeSessions
-from ovgme_builder.application.projects import ProjectService
+from ovgme_builder.application.projects import ProjectService, layout_review_key
 from ovgme_builder.application.repair_sessions import RepairSessions
 from ovgme_builder.application.schemas import SchemaCatalog
 from ovgme_builder.branding import APP_DESCRIPTION, APP_LOGO, APP_NAME, APP_TAGLINE
 from ovgme_builder.domain.limits import ArchiveLimits
-from ovgme_builder.domain.merge import map_entries
 from ovgme_builder.domain.package import PackageMetadata, PackagePlan, PayloadEntry, TargetProfile
 from ovgme_builder.domain.paths import PackageError, validate_component
 from ovgme_builder.domain.project import (
@@ -502,6 +502,66 @@ def editor(project_id: UUID) -> str:
     )
 
 
+@bp.get("/projects/<uuid:project_id>/layout")
+def project_layout(project_id: UUID) -> str:
+    view = _projects().view(project_id)
+    return render_template(
+        "project_layout.html",
+        project=view.project,
+        schema=view.schema,
+        schemas=_schemas().list(),
+        preview=None,
+        review_token="",
+    )
+
+
+def _selected_layout_schema() -> PackageSchema:
+    schema = _repair_schema()
+    if schema is None:
+        raise PackageError("Select a layout schema")
+    return schema
+
+
+def _layout_signer() -> TimestampSigner:
+    secret = current_app.secret_key
+    assert secret is not None
+    return TimestampSigner(secret, salt="project-layout-review")
+
+
+@bp.post("/projects/<uuid:project_id>/layout/preview")
+def project_layout_preview(project_id: UUID) -> str:
+    schema, rules = _selected_layout_schema(), _repair_rules()
+    project, preview = _projects().layout_preview(project_id, _revision(), schema, rules)
+    review_token = ""
+    if preview.plan is not None or preview.draft:
+        review_token = _layout_signer().sign(layout_review_key(project, preview)).decode("ascii")
+    return render_template(
+        "project_layout.html",
+        project=project,
+        schema=schema,
+        schemas=_schemas().list(),
+        preview=preview,
+        review_token=review_token,
+    )
+
+
+@bp.post("/projects/<uuid:project_id>/layout/apply")
+def project_layout_apply(project_id: UUID) -> Response:
+    _confirm("Confirm the reviewed package layout")
+    try:
+        expected = (
+            _layout_signer()
+            .unsign(request.form.get("review_token", ""), max_age=3600)
+            .decode("ascii")
+        )
+    except (BadSignature, UnicodeError) as error:
+        raise RevisionConflict("Layout review expired or invalid; preview again") from error
+    _projects().apply_layout(
+        project_id, _revision(), _selected_layout_schema(), _repair_rules(), expected
+    )
+    return _creation_response(project_id, "Layout saved as a new revision. Nothing was deployed.")
+
+
 def _merges() -> MergeSessions:
     return cast(MergeSessions, current_app.extensions["ovgme_merge_sessions"])
 
@@ -544,15 +604,25 @@ def merge_mapping(project_id: UUID, key: str) -> str:
     project = _projects().get(project_id)
     if project.revision != stage.revision:
         raise RevisionConflict("Project changed; start a new merge review")
-    return render_template("merge_mapping.html", project=project, key=key, entries=stage.entries)
+    return render_template(
+        "merge_mapping.html",
+        project=project,
+        key=key,
+        entries=stage.entries,
+        schema=_projects().schema(project_id),
+    )
 
 
 @bp.post("/projects/<uuid:project_id>/merge/<key>/map")
 def merge_map(project_id: UUID, key: str) -> Response:
     with _merges().mapping(_csrf_token(), project_id, key) as stage:
         stage.phase("Comparing package files")
-        mapped = map_entries(
-            stage.entries, request.form.get("source", ""), request.form.get("destination", "")
+        mapped = _projects().map_update(
+            project_id,
+            stage.revision,
+            stage.entries,
+            request.form.get("source", ""),
+            request.form.get("destination", ""),
         )
         stage.preview = _projects().merge_preview(
             project_id,
