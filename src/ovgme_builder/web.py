@@ -381,6 +381,16 @@ def deployment_cancel(job_id: UUID) -> Response:
     return jsonify(asdict(_jobs().cancel(job_id)))
 
 
+@bp.get("/projects/<uuid:project_id>/removal-review/<uuid:identity>")
+def removal_review(project_id: UUID, identity: UUID) -> ResponseReturnValue:
+    if _jobs().active() is not None:
+        raise RevisionConflict("A mod operation is already running. Return to Projects.")
+    review = _deployments().removal_review(project_id, identity)
+    return render_template(
+        "removal_review.html", project=_projects().get(project_id), review=review
+    )
+
+
 @bp.post("/projects/<uuid:project_id>/undeploy")
 def undeploy(project_id: UUID) -> ResponseReturnValue:
     _confirm("Confirm removal before continuing.")
@@ -388,12 +398,17 @@ def undeploy(project_id: UUID) -> ResponseReturnValue:
         identity = UUID(request.form.get("deployment_id", ""))
     except ValueError as error:
         raise PackageError("Reload the dashboard before removing a deployment.") from error
+    expected_review = request.form.get("removal_review") or None
     if request.accept_mimetypes.best == "application/json":
-        return _job_response(_jobs().start_removal(project_id, identity))
+        return _job_response(
+            _jobs().start_removal(project_id, identity, expected_review=expected_review)
+        )
     if _jobs().active() is not None:
         raise RevisionConflict("A mod operation is already running. Return to Projects.")
-    _deployments().remove(project_id, identity)
+    recovery = _deployments().remove(project_id, identity, expected_review=expected_review)
     flash("Mod removed and original files restored.", "success")
+    if recovery is not None:
+        flash(f"External changes saved to: {recovery}", "success")
     return cast(Response, redirect(url_for("web.home"), code=303))
 
 

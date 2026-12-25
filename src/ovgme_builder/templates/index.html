@@ -64,7 +64,7 @@
       </article>
       {% if deployment or project.destination.root %}
       <dialog class="app-dialog{% if not deployment %} comparison-dialog{% endif %}" id="deployment-{{ project.id }}" aria-labelledby="deploy-title-{{ project.id }}">
-        <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}" data-mod-form="{{ project.id }}" data-operation="{{ 'remove' if deployment else 'deploy' }}">
+        <form method="post" action="{{ url_for('web.undeploy' if deployment else 'web.deploy', project_id=project.id) }}" data-mod-form="{{ project.id }}" data-operation="{{ 'remove' if deployment else 'deploy' }}"{% if deployment %} data-removal-review="{{ url_for('web.removal_review', project_id=project.id, identity=deployment.id) }}"{% endif %}>
           {{ dialog_heading('Remove mod' if deployment else 'Deploy mod', 'deploy-title-' ~ project.id) }}
           <div class="dialog-body">
             {{ revision(project) }}
@@ -73,7 +73,7 @@
             <p><strong>{{ project.metadata.name }}</strong></p>
             <p class="destination-label">{{ deployment.root if deployment else project.destination.root }}</p>
             {% if deployment %}
-            <p>Restore original files and remove files installed by this deployment. Externally changed files will block removal.</p>
+            <p>Restore original files and remove files installed by this deployment. If files have changed externally, review conflicts to preserve those changes before removal.</p>
             {% else %}
             <p>Review files before installing. Replaced files will be backed up; identical file bytes will not be copied. Archive metadata is excluded.</p>
             <input type="hidden" name="review_token" value="">
@@ -81,7 +81,7 @@
             {% endif %}
             <p class="small text-body-secondary mb-0">Close the destination application and other mod managers before continuing.</p>
           </div>
-          <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn {{ 'btn-danger' if deployment else 'btn-success' }}" type="submit"{% if not deployment %} disabled{% endif %}>{{ 'Remove' if deployment else 'Deploy' }}</button></div>
+          <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button>{% if deployment %}<a class="btn btn-outline-secondary" href="{{ url_for('web.removal_review', project_id=project.id, identity=deployment.id) }}">Review conflicts</a>{% endif %}<button class="btn {{ 'btn-danger' if deployment else 'btn-success' }}" type="submit"{% if not deployment %} disabled{% endif %}>{{ 'Remove' if deployment else 'Deploy' }}</button></div>
         </form>
       </dialog>
       {% endif %}

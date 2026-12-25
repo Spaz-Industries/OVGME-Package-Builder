@@ -1,11 +1,13 @@
 """Journaled local file replacement. Never execute, follow links, or erase foreign files."""
 
+import hashlib
+import json
 import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import mkstemp
+from tempfile import TemporaryDirectory, mkstemp
 from uuid import UUID, uuid4
 
 from ovgme_builder.domain.comparison import (
@@ -15,12 +17,18 @@ from ovgme_builder.domain.comparison import (
     LiveState,
     review_token,
 )
-from ovgme_builder.domain.deployment import Deployment, DeploymentState, InstalledFile
+from ovgme_builder.domain.deployment import (
+    Deployment,
+    DeploymentState,
+    InstalledFile,
+    RemovalConflict,
+    RemovalReview,
+)
 from ovgme_builder.domain.deployment_progress import NO_PROGRESS, DeploymentProgress
 from ovgme_builder.domain.limits import ArchiveLimits
 from ovgme_builder.domain.package import PayloadEntry
 from ovgme_builder.domain.paths import PackageError, path_parts, windows_key
-from ovgme_builder.domain.project import Project
+from ovgme_builder.domain.project import Project, RevisionConflict
 from ovgme_builder.infrastructure.filesystem import (
     directory_chain,
     iter_exact,
@@ -124,11 +132,26 @@ class RemovalChanges:
 
     files: list[int] = field(default_factory=list)
     directories: list[str] = field(default_factory=list)
+    restored_directories: list[str] = field(default_factory=list)
+    before: dict[int, str | None] = field(default_factory=dict)
+    recovery: Path | None = None
+
+
+@dataclass(frozen=True)
+class _RestorePlan:
+    pending: dict[int, int | None]
+    current: dict[int, str | None]
+    conflicts: dict[int, int | None]
+
+    def token(self, item: Deployment) -> str:
+        data = (item.id.hex, item.root, item.root_identity, sorted(self.current.items()))
+        return hashlib.sha256(json.dumps(data).encode("ascii")).hexdigest()
 
 
 class DeploymentFiles:
     def __init__(self, private: Path, limits: ArchiveLimits) -> None:
         self._root = private / "deployments"
+        self._recovery = private / "removal-recovery"
         self._limits = limits
         directory_chain(self._root, create=True)
 
@@ -383,22 +406,63 @@ class DeploymentFiles:
             if _hash(stage / "original" / str(number), progress) != file.original_hash:
                 raise PackageError(f"Original backup is damaged: {file.path}")
 
+    def review_restore(self, item: Deployment) -> RemovalReview:
+        plan = self._inspect_restore(item, NO_PROGRESS, allow_conflicts=True)
+        conflicts = tuple(
+            RemovalConflict(
+                item.files[n].path, size is None, item.files[n].original_hash is not None
+            )
+            for n, size in plan.conflicts.items()
+        )
+        return RemovalReview(item.id, item.root, conflicts, plan.token(item))
+
     def verify_restore(
-        self, item: Deployment, progress: DeploymentProgress = NO_PROGRESS
-    ) -> dict[int, int | None]:
-        """Preflight every entry; return originals to copy (size) or files to delete (None)."""
+        self,
+        item: Deployment,
+        progress: DeploymentProgress = NO_PROGRESS,
+        *,
+        expected_review: str | None = None,
+    ) -> _RestorePlan:
+        """Preflight every entry before any destination mutation."""
+        plan = self._inspect_restore(item, progress, allow_conflicts=expected_review is not None)
+        if expected_review is not None and plan.token(item) != expected_review:
+            raise RevisionConflict("Installed files changed since removal review. Review again.")
+        return plan
+
+    def _inspect_restore(
+        self, item: Deployment, progress: DeploymentProgress, *, allow_conflicts: bool
+    ) -> _RestorePlan:
         root = _root(item)
         stage = self._stage(item.id)
         progress.phase("Verifying installed files and backups")
         pending: dict[int, int | None] = {}
+        current_hashes: dict[int, str | None] = {}
+        conflicts: dict[int, int | None] = {}
+        conflict_bytes = 0
         for number, file in enumerate(item.files):
             progress.checkpoint()
             progress.file(file.path)
-            current = _current(root, file.path, progress)
+            info = _existing(root, file.path)
+            if info is not None and allow_conflicts:
+                if info[0]:
+                    raise PackageError(f"Installed file replaced by a folder: {file.path}")
+                # Do not hash or preserve an unbounded foreign file.
+                self._limits.check_entry(info[1], info[1])
+            current = (
+                None
+                if info is None
+                else _hash(root.joinpath(*path_parts(file.path)), progress, expected_size=info[1])
+            )
+            current_hashes[number] = current
             if current not in (file.installed_hash, file.original_hash):
-                raise PackageError(
-                    f"File changed outside the builder; no files removed: {file.path}"
-                )
+                if not allow_conflicts:
+                    raise PackageError(
+                        f"File changed outside the builder; no files removed: {file.path}"
+                    )
+                size = info[1] if info is not None else None
+                conflicts[number] = size
+                conflict_bytes += size or 0
+                self._limits.check_total(conflict_bytes)
             self._check_backup(stage, number, file, progress)
             if current != file.original_hash:
                 pending[number] = (
@@ -411,29 +475,78 @@ class DeploymentFiles:
             info = _existing(root, relative)
             if info is not None and not info[0]:
                 raise PackageError(f"Deployment folder has been replaced by a file: {relative}")
-        return pending
+        return _RestorePlan(pending, current_hashes, conflicts)
+
+    def _preserve_conflicts(
+        self, item: Deployment, root: Path, plan: _RestorePlan, progress: DeploymentProgress
+    ) -> Path | None:
+        if not plan.conflicts:
+            return None
+        directory_chain(self._recovery, create=True)
+        destination = self._recovery / f"{item.id.hex}-{uuid4().hex}"
+        progress.phase(
+            "Backing up external changes", sum(size or 0 for size in plan.conflicts.values())
+        )
+        with TemporaryDirectory(prefix=".pending-", dir=self._recovery) as temporary:
+            staging = Path(temporary)
+            files = staging / "files"
+            files.mkdir()
+            manifest = []
+            for number, size in plan.conflicts.items():
+                progress.checkpoint()
+                file = item.files[number]
+                progress.file(file.path)
+                expected = plan.current[number]
+                if size is not None:
+                    target = files.joinpath(*path_parts(file.path))
+                    directory_chain(target.parent, create=True)
+                    actual = _copy(root.joinpath(*path_parts(file.path)), target, progress, size)
+                    if actual != expected:
+                        raise RevisionConflict(f"File changed since removal review: {file.path}")
+                if _current(root, file.path, progress) != expected:
+                    raise RevisionConflict(f"File changed since removal review: {file.path}")
+                manifest.append({"path": file.path, "sha256": expected, "missing": size is None})
+            with (staging / "manifest.json").open("x", encoding="utf-8") as stream:
+                json.dump(
+                    {"deployment_id": item.id.hex, "root": item.root, "files": manifest},
+                    stream,
+                    indent=2,
+                )
+                stream.flush()
+                os.fsync(stream.fileno())
+            progress.checkpoint()
+            # Publish the retained backup before touching any live file.
+            os.rename(staging, destination)
+        return destination
 
     def restore(
         self,
         item: Deployment,
         progress: DeploymentProgress = NO_PROGRESS,
         changes: RemovalChanges | None = None,
+        *,
+        expected_review: str | None = None,
     ) -> None:
-        pending = self.verify_restore(item, progress)
+        plan = self.verify_restore(item, progress, expected_review=expected_review)
+        pending = plan.pending
         root = _root(item)
         stage = self._stage(item.id)
         changes = changes if changes is not None else RemovalChanges()
+        changes.recovery = self._preserve_conflicts(item, root, plan, progress)
+        changes.before.update(plan.current)
         originals = {number: size for number, size in pending.items() if size is not None}
         progress.phase("Restoring original files", sum(originals.values()))
         for number, size in originals.items():
             progress.checkpoint()
             file = item.files[number]
             progress.file(file.path)
+            if plan.current[number] is None:
+                self._restore_parents(root, file.path, changes, progress)
             _replace(
                 stage / "original" / str(number),
                 root,
                 file.path,
-                file.installed_hash,
+                plan.current[number],
                 progress,
                 size,
             )
@@ -448,7 +561,7 @@ class DeploymentFiles:
             progress.checkpoint()
             file = item.files[number]
             progress.file(file.path)
-            if _current(root, file.path, progress) != file.installed_hash:
+            if _current(root, file.path, progress) != plan.current[number]:
                 raise PackageError(f"Destination changed during removal: {file.path}")
             progress.checkpoint()
             root.joinpath(*path_parts(file.path)).unlink()
@@ -475,17 +588,42 @@ class DeploymentFiles:
                     changes.directories.append(relative)
             progress.advance(1)
 
+    @staticmethod
+    def _restore_parents(
+        root: Path, relative: str, changes: RemovalChanges, progress: DeploymentProgress
+    ) -> None:
+        parts = path_parts(relative)
+        for length in range(1, len(parts)):
+            progress.checkpoint()
+            folder = "/".join(parts[:length])
+            if _existing(root, folder) is None:
+                root.joinpath(*parts[:length]).mkdir()
+                changes.restored_directories.append(folder)
+
+    @staticmethod
+    def _undo_source(
+        stage: Path, changes: RemovalChanges, number: int, file: InstalledFile
+    ) -> Path:
+        if changes.before[number] == file.installed_hash:
+            return stage / "new" / str(number)
+        if changes.recovery is None:
+            raise PackageError("External-change backup is unavailable")
+        return changes.recovery.joinpath("files", *path_parts(file.path))
+
     def undo_removal(self, item: Deployment, changes: RemovalChanges) -> None:
-        """Undo exactly this attempt, not pre-existing partially restored files."""
+        """Restore the exact pre-attempt bytes, including reviewed external changes."""
         root = _root(item)
         stage = self._stage(item.id)
-        # Check every changed destination and staged installed file before touching anything.
         for number in changes.files:
             file = item.files[number]
             if _current(root, file.path) != file.original_hash:
                 raise PackageError(f"Destination changed during cancellation: {file.path}")
-            if _hash(stage / "new" / str(number)) != file.installed_hash:
-                raise PackageError(f"Staged deployment content is damaged: {file.path}")
+            before = changes.before[number]
+            if (
+                before is not None
+                and _hash(self._undo_source(stage, changes, number, file)) != before
+            ):
+                raise PackageError(f"Removal rollback content is damaged: {file.path}")
         for relative in changes.directories:
             if _existing(root, relative) is not None:
                 raise PackageError(f"Destination folder changed during cancellation: {relative}")
@@ -495,7 +633,21 @@ class DeploymentFiles:
             path.mkdir()
         for number in changes.files:
             file = item.files[number]
-            _replace(stage / "new" / str(number), root, file.path, file.original_hash)
+            if changes.before[number] is None:
+                if _current(root, file.path) != file.original_hash:
+                    raise PackageError(f"Destination changed during cancellation: {file.path}")
+                root.joinpath(*path_parts(file.path)).unlink()
+            else:
+                _replace(
+                    self._undo_source(stage, changes, number, file),
+                    root,
+                    file.path,
+                    file.original_hash,
+                )
+        for relative in reversed(changes.restored_directories):
+            path = root.joinpath(*path_parts(relative))
+            if _existing(root, relative) is not None and not any(path.iterdir()):
+                path.rmdir()
 
     def discard(self, identity: UUID) -> None:
         stage = self._stage(identity)

@@ -32,3 +32,18 @@ class Deployment:
     state: DeploymentState
     files: tuple[InstalledFile, ...]
     created_dirs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RemovalConflict:
+    path: str
+    missing: bool
+    restores_original: bool
+
+
+@dataclass(frozen=True)
+class RemovalReview:
+    deployment_id: UUID
+    root: str
+    conflicts: tuple[RemovalConflict, ...]
+    token: str

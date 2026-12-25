@@ -115,16 +115,22 @@ for exported ZIPs. Keep separate projects for separate roots.
   confirmation, Remove uses the same disabled control and background dialog as Deploy.
   It reports copied backup bytes and the number of new files/folders processed, including
   delete-only mods. Cancel undoes only changes made during this removal attempt using the
-  immutable deployed snapshot, recreating removed folders and reinstalling replaced/deleted
-  mod files. A cancelled recovery attempt returns to its previous recovery state rather
+  immutable deployed snapshot or retained external-change copies, recreating removed folders
+  and restoring the exact pre-removal file state. A cancelled recovery attempt returns to its previous recovery state rather
   than reinstalling files restored by earlier attempts. If the cancellation rollback is
   blocked, the journal and backups are retained for retry. As with Deploy, cancellation is
   disabled during rollback/finalization; the original backups are released only after
   successful removal and journal commit.
-- A modified installed file or damaged backup blocks restoration. Do not use another
-  mod manager or edit the target while deploying or removing. For a failed or interrupted
-  operation, the dashboard retains its recovery journal and backups; use Remove to
-  retry once the conflict is resolved. Backup copies preserve file bytes and ordinary
+- Ordinary removal refuses externally modified files. Choose **Review conflicts** from
+  the removal confirmation or failed removal dialog to inspect changed/missing files and
+  explicitly approve recovery. The builder saves changed bytes and a manifest under
+  the private data directory in `removal-recovery/` before touching live files, then
+  restores original files and removes installed additions. Review is invalidated if
+  installed contents change again. The recovery path is displayed at completion; retained
+  copies are not deleted automatically. Damaged original backups, unsafe paths and
+  replaced destination roots still block removal. Close other mod managers and the
+  destination application before review/removal. For interruption, the journal and backups
+  remain available for retry. Backup copies preserve file bytes and ordinary
   timestamps/mode, not full Windows ACLs, alternate data streams, or every filesystem
   attribute. Link/reparse-point and hard-linked files are rejected. Operations are
   serialized within this workspace, not against external processes. The journal is
