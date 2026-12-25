@@ -699,3 +699,56 @@ def test_schema_manager_lifecycle(live_url: str) -> None:
             expect(builtin).to_contain_text("Mods/aircraft")
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_schema_repair_import_to_download(live_url: str, tmp_path: Path) -> None:
+    from zipfile import ZipFile
+
+    raw = tmp_path / "F-8E-Crusader.zip"
+    with ZipFile(raw, "w") as zipped:
+        zipped.writestr("F-8E-Crusader/entry.lua", b"original")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("link", name="Inspect / repair ZIP").click()
+            page.get_by_label("ZIP archive").set_input_files(str(raw))
+            page.get_by_role("button", name="Inspect archive").click()
+            expect(page.get_by_role("heading", name="Archive diagnosis")).to_be_visible()
+            page.get_by_label("Source folder").select_option("/")
+            page.get_by_label("Layout schema (optional)").select_option("builtin-dcs-aircraft:1")
+            expect(page.get_by_label("Destination profile")).to_have_value("saved_games")
+            page.get_by_role("button", name="Preview repair").click()
+            expect(
+                page.get_by_text("Mapping needs attention. No project can be created yet.")
+            ).to_be_visible()
+            expect(page.get_by_role("button", name="Create repaired project")).to_have_count(0)
+            page.get_by_role("link", name="Revise mapping").click()
+            page.get_by_role("button", name="Use suggested mapping").click()
+            expect(page.get_by_label("Explicit path mappings (optional)")).to_have_value(
+                "/ => Mods/aircraft"
+            )
+            page.get_by_role("button", name="Preview repair").click()
+            expect(
+                page.get_by_text("F-8E-Crusader/Mods/aircraft/F-8E-Crusader/entry.lua", exact=True)
+            ).to_be_visible()
+            page.get_by_label("I approve this mapping and the exclusions shown above.").check()
+            page.get_by_role("button", name="Create repaired project").click()
+            expect(page.get_by_role("heading", name="F-8E-Crusader", exact=True)).to_be_visible()
+            with page.expect_download() as result:
+                page.get_by_role("button", name="Download ZIP").click()
+            output = tmp_path / "corrected.zip"
+            result.value.save_as(output)
+            with ZipFile(output) as zipped:
+                assert (
+                    zipped.read("F-8E-Crusader/Mods/aircraft/F-8E-Crusader/entry.lua")
+                    == b"original"
+                )
+            with ZipFile(raw) as zipped:
+                assert zipped.read("F-8E-Crusader/entry.lua") == b"original"
+        finally:
+            browser.close()

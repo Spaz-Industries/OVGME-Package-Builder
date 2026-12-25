@@ -20,6 +20,7 @@ from ovgme_builder.domain.paths import PackageError
 from ovgme_builder.domain.project import DestinationDetails, Project, RevisionConflict
 from ovgme_builder.domain.repair import RepairPreview
 from ovgme_builder.domain.revisions import RevisionComparison, RevisionHistory
+from ovgme_builder.domain.schemas import PackageSchema
 from ovgme_builder.domain.templates import (
     PackageTemplate,
     TemplatePage,
@@ -43,6 +44,9 @@ class ProjectRecords(Protocol):
     def delete_template(self, template_id: UUID) -> None: ...
     def live_payload_ids(self) -> set[UUID]: ...
     def insert(self, project: Project) -> None: ...
+    def record_schema(
+        self, project: Project, schema: PackageSchema, provenance: dict[str, object]
+    ) -> None: ...
     def update(self, project: Project, expected_revision: int) -> None: ...
     def delete(self, project_id: UUID, expected_revision: int) -> None: ...
 
@@ -286,16 +290,19 @@ class ProjectService:
         destination: DestinationDetails | None = None,
     ) -> Project:
         """Publish a new validated project in one transaction; never modify an existing one."""
+        plan = preview.require_plan()
         with self._mutation() as records:
-            project = _new_project(preview.plan.metadata, uuid4(), destination)
+            project = _new_project(plan.metadata, uuid4(), destination)
             self._storage.write_repair(project.payload_id, staged, preview.selected, progress)
             actual = self._packages.preview(
                 self._storage.path(project.payload_id), project.metadata
             )
-            if actual != preview.plan:
+            if actual != plan:
                 raise PackageError("Repaired payload differs from the confirmed preview")
             progress.commit()
             records.insert(project)
+            if preview.layout is not None and preview.layout.schema is not None:
+                records.record_schema(project, preview.layout.schema, preview.provenance())
             return project
 
     def restore_revision(self, project_id: UUID, revision: int, selected: int) -> Project:

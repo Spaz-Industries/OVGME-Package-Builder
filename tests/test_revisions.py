@@ -123,4 +123,4 @@ def test_v3_upgrade_keeps_only_available_baseline(tmp_path: Path) -> None:
     with pytest.raises(ProjectNotFound):
         reopened.compare_revision(project.id, 1)
     with connect(tmp_path / "projects.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 8

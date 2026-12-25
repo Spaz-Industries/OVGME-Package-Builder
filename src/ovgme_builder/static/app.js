@@ -967,6 +967,7 @@ function initMerge(form) {
     };
   }
 
+  if (!submit) return; // Unresolved layout reviews only support revising or discarding.
   cancel.onclick = async () => {
     if (uploading) { xhr.abort(); return; }
     cancelRequested = true;
@@ -1062,4 +1063,22 @@ if (batchProgress) {
     window.setTimeout(pollBatch, 1000);
   };
   window.setTimeout(pollBatch, 500);
+}
+
+// Choosing a layout schema explicitly chooses its destination profile, not a base directory.
+const repairSchema = document.getElementById("repair-schema");
+if (repairSchema) {
+  repairSchema.addEventListener("change", () => {
+    const target = repairSchema.selectedOptions[0]?.dataset.target;
+    if (target) document.getElementById("repair-target").value = target;
+  });
+}
+
+const layoutSuggestion = document.getElementById("use-layout-suggestion");
+if (layoutSuggestion) {
+  layoutSuggestion.addEventListener("click", () => {
+    document.getElementById("layout-rules").value = Array.from(
+      document.querySelectorAll("[data-suggested-rule]"), item => item.textContent
+    ).join("\n");
+  });
 }
