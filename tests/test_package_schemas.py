@@ -71,7 +71,7 @@ class PackageSchemaTests(TestCase):
         with reopened.transaction() as records:
             self.assertEqual(records.setting("test-key"), "untouched")
         with closing(connect(self.path)) as db, db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
         self.assertTrue(SchemaCatalog(reopened).get("builtin-dcs-aircraft", 1).builtin)
 
     def test_unsafe_path_and_bad_metadata_are_rejected(self) -> None:
