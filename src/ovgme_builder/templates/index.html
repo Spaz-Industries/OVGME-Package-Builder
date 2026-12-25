@@ -131,6 +131,7 @@
       <div class="mb-3"><label class="form-label" for="archive">OvGME ZIP file</label><input class="form-control" id="archive" name="archive" type="file" accept=".zip,application/zip" required></div>
       {{ target_select('', 'import-profile') }}
       <p class="text-body-secondary small mt-3 mb-0">The original archive is not modified. Files are validated before creating the project.</p>
+      <p class="small mt-2 mb-0"><a href="{{ url_for('web.repair') }}">Import any ZIP with a layout schema or repair an archive</a></p>
       {{ submission_progress(true) }}
     </div>
     <div class="dialog-footer"><button type="button" class="btn btn-outline-secondary" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Import package</button></div>
