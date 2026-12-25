@@ -39,6 +39,27 @@
     {% if diagnosis.problem %}<p class="text-body-secondary">Enter or correct metadata explicitly. Metadata from a noncanonical archive is not automatically trusted or copied.</p>{% endif %}
     {{ metadata_fields(metadata, 'repair', previous.destination if previous else none) }}
   </div>
+  <div class="card p-3 mb-3">
+    <h2 class="h5">Package layout schema</h2>
+    <label class="form-label" for="repair-schema">Layout schema (optional)</label>
+    <select class="form-select" name="schema" id="repair-schema">
+      <option value="">No schema — preserve selected layout</option>
+      {% for schema in schemas %}
+      <option value="{{ schema.id }}:{{ schema.version }}" data-target="{{ schema.target.value }}"
+        {{ 'selected' if previous and previous.layout and previous.layout.schema == schema }}>{{ schema.label }} · v{{ schema.version }} · {{ schema.prefix or 'Unchanged' }}</option>
+      {% endfor %}
+    </select>
+    <p class="form-text">A schema validates deployment-relative paths. Choose the matching destination profile above. The base directory will not be modified.</p>
+    <label class="form-label" for="layout-rules">Explicit path mappings (optional)</label>
+    <textarea class="form-control font-monospace" name="layout_rules" id="layout-rules" rows="4" placeholder="/ => Mods/aircraft">{% if previous and previous.layout %}{% for rule in previous.rules %}{{ rule.source or '/' }} => {{ rule.destination or '/' }}{{ '\n' if not loop.last }}{% endfor %}{% endif %}</textarea>
+    <p class="form-text">Start with no mappings to check the layout. For a bare aircraft folder, the preview can suggest <code>/ =&gt; Mods/aircraft</code>. For a selected folder containing loose files, specify the complete destination (for example <code>/ =&gt; Mods/aircraft/MyAircraft</code>). Enter one mapping per line, relative to the selected source folder; <code>/</code> means the payload root. Already-canonical paths are retained.</p>
+    {% if previous and previous.layout and previous.layout.suggested_rules %}
+    <div class="alert alert-info mb-0">Suggested mapping:
+      {% for rule in previous.layout.suggested_rules %}<code class="d-block" data-suggested-rule>{{ rule.source or '/' }} =&gt; {{ rule.destination or '/' }}</code>{% endfor %}
+      <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="use-layout-suggestion">Use suggested mapping</button>
+    </div>
+    {% endif %}
+  </div>
   <div class="d-flex gap-2 flex-wrap">
     <button type="submit" class="btn btn-primary">Preview repair</button>
     <button type="button" class="btn btn-outline-secondary" id="discard-merge">Discard archive</button>
