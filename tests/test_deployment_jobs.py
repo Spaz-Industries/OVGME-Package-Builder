@@ -480,14 +480,14 @@ def test_reviewed_removal_job(setup_job: Setup) -> None:
     headers = {**HEADERS, "X-CSRF-Token": token(client)}
     response = client.post(route + "/undeploy", data=form, headers=headers)
     assert response.status_code == 202
-    assert terminal(client, response.json)["state"] == "failed"
+    assert terminal(client, cast(dict[str, str], response.json))["state"] == "failed"
     assert a.read_bytes() == b"external replacement"
     assert b.read_bytes() == b"later edit"
     assert service.list()[project.id].state == DeploymentState.DEPLOYED
     form["removal_review"] = service.removal_review(project.id, item.id).token
     response = client.post(route + "/undeploy", data=form, headers=headers)
     assert response.status_code == 202
-    result = terminal(client, response.json)
+    result = terminal(client, cast(dict[str, str], response.json))
     assert result["state"] == "succeeded", result
     recovery = Path(result["recovery_path"])
     assert (recovery / "files/a.txt").read_bytes() == b"external replacement"
