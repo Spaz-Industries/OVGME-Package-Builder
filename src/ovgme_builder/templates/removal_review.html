@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "forms.html" import revision with context %}
+{% block title %}Review removal · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Review removal conflicts</h1>
+<p><strong>{{ project.metadata.name }}</strong> — <span class="destination-label">{{ review.root }}</span></p>
+<p>Close the destination application and other mod managers before continuing. Changed files will be backed up to the application's private recovery directory before removal. Original files will be restored where available; files added by the deployment will be removed. The recovery path will be shown when removal finishes.</p>
+{% if review.conflicts %}
+<div class="alert alert-warning">{{ review.conflicts|length }} externally changed or missing file(s). Review each action below.</div>
+<div class="table-responsive">
+  <table class="table">
+    <thead><tr><th>File</th><th>Current state</th><th>Removal action</th></tr></thead>
+    <tbody>
+      {% for conflict in review.conflicts %}
+      <tr><td class="destination-label">{{ conflict.path }}</td><td>{{ 'Missing' if conflict.missing else 'Modified' }}</td><td>{% if not conflict.missing %}Back up changed file; {% endif %}{{ 'restore original' if conflict.restores_original else 'remove installed file' }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p>No external file conflicts detected. Removal will restore the original file state.</p>
+{% endif %}
+<form method="post" action="{{ url_for('web.undeploy', project_id=project.id) }}" data-mod-form="{{ project.id }}" data-operation="remove" data-removal-review="{{ url_for('web.removal_review', project_id=project.id, identity=review.deployment_id) }}">
+  {{ revision(project) }}
+  <input type="hidden" name="deployment_id" value="{{ review.deployment_id }}">
+  <input type="hidden" name="removal_review" value="{{ review.token }}">
+  <div class="form-check mb-3"><input class="form-check-input" id="confirm-removal" type="checkbox" name="confirm" value="yes" required><label class="form-check-label" for="confirm-removal">I approve these removal actions.</label></div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('web.home') }}">Cancel</a>
+  <button class="btn btn-danger" type="submit">{{ 'Back up changes and remove' if review.conflicts else 'Remove reviewed deployment' }}</button>
+</form>
+{% include "deployment_progress.html" %}
+{% endblock %}
