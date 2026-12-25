@@ -291,3 +291,41 @@ project revisions; it has no rows until a later phase explicitly publishes a
 schema-mapped revision. Phase 3 must pin valid definitions and persist provenance
 atomically with revision publication. Phase 2 does not assign a schema or
 change any existing payload, deployment or project metadata.
+
+### Schema normalization planner — Epic #44, Phase 3A
+
+`domain.schema_mapping.plan_layout` is a pure domain operation over typed
+`PayloadEntry` records, package metadata and an immutable `PackageSchema`
+(or no schema). It does not open an archive, write a file, access a database,
+change a destination profile or deploy a package. The caller identifies any
+archive wrapper explicitly and strips actual archive-root metadata from known
+OvGME manifests before calling the planner. Ordinary payload README/VERSION
+files remain payload; the existing package model protects the archive-root
+metadata namespace.
+
+The returned immutable `LayoutPlan` contains the selected schema version,
+original entries, proposed destinations and classification per entry (unchanged,
+moved, structural directory marker, ambiguous, conflict). Unchanged/moved is
+relative to the unwrapped payload. A canonical tree is retained, including
+case spelling. A single unwrapped directory with a distinct top-level name
+may receive a suggested root-prefix mapping, but the caller must explicitly
+supply that mapping to resolve the preview. Multiple roots, partially matching
+prefixes and flat files require explicit source/destination choices; no
+application-specific heuristics guess an aircraft identifier or discard files.
+
+`RootMapping(source, destination)` maps a source subtree to an exact path
+relative to the deployment root. Empty strings refer to the corresponding
+payload root. Sources must exist and cannot overlap, including Windows Unicode
+and case equivalents. Unmatched canonical entries are preserved; an unmatched
+noncanonical entry is ambiguous. Obsolete ancestor directory markers may be
+structural, but unmatched files are never dropped. Explicit mappings cannot move
+already-canonical entries under a second prefix. Input and output trees use
+the shared `PathIndex`, with the final `PackagePlan` also validating wrapper
+length and payload requirements. Unsafe input/invalid rule definitions raise
+`PackageError`; unresolved or conflicting plans have no usable package.
+`require_package()` exposes only a fully validated preview.
+
+Phase 3B must require user confirmation, stage bytes safely, revalidate the
+preview against the current source, and atomically publish the canonical
+revision with the pinned schema and mapping provenance. Phase 3A does not
+change existing import, editor, export or deployment behavior.
