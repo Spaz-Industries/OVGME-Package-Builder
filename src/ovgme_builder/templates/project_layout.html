@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "forms.html" import revision with context %}
+{% block title %}Review layout · {{ project.metadata.name }}{% endblock %}
+{% block content %}
+<a class="back-link small" href="{{ url_for('web.editor', project_id=project.id) }}">← Open project</a>
+<h1 class="mt-2">Review package layout</h1>
+<p class="text-body-secondary">{{ project.metadata.name }} · Revision {{ project.revision }} · {{ project.metadata.target.label }}</p>
+<p>Choose a schema and preview its mapping. Applying creates a new retained revision without changing your destination directory or installed files. Remove any active deployment before changing the schema.</p>
+<form method="post" action="{{ url_for('web.project_layout_preview', project_id=project.id) }}" class="card p-3 mb-3">
+  {{ revision(project) }}
+  <label class="form-label" for="project-schema">Layout schema</label>
+  <select class="form-select mb-3" id="project-schema" name="schema" required>
+    <option value="" disabled {{ 'selected' if not schema }}>Choose a schema</option>
+    {% for item in schemas if item.target == project.metadata.target %}
+    <option value="{{ item.id }}:{{ item.version }}" {{ 'selected' if item == schema }}>{{ item.label }} · v{{ item.version }} · {{ item.prefix or 'Unchanged' }}</option>
+    {% endfor %}
+  </select>
+  <label class="form-label" for="layout-rules">Explicit path mappings (optional)</label>
+  <textarea class="form-control font-monospace" name="layout_rules" id="layout-rules" rows="4" placeholder="/ => Mods/aircraft">{% if preview %}{% for rule in preview.rules %}{{ rule.source or '/' }} => {{ rule.destination or '/' }}{{ '\n' if not loop.last }}{% endfor %}{% endif %}</textarea>
+  <p class="form-text">One mapping per line: <code>source =&gt; destination</code>. Use <code>/</code> for the payload root. Leave blank to validate the current layout. The selected schema must match the destination profile.</p>
+  {% if preview and preview.layout.suggested_rules %}
+  <div class="alert alert-info">
+    {% for rule in preview.layout.suggested_rules %}<code class="d-block" data-suggested-rule>{{ rule.source or '/' }} =&gt; {{ rule.destination or '/' }}</code>{% endfor %}
+    <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="use-layout-suggestion">Use suggested mapping</button>
+  </div>
+  {% endif %}
+  <button class="btn btn-primary align-self-start" type="submit">Preview layout</button>
+</form>
+{% if preview %}
+<div class="card p-3 mb-3">
+  <h2 class="h5">Before and after</h2>
+  {% if preview.layout.errors %}
+  <div class="alert alert-warning"><strong>Mapping needs attention.</strong><ul class="mb-0">{% for error in preview.layout.errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+  {% elif preview.draft %}<p class="text-body-secondary">Apply the reviewed schema to this draft. Upload files into canonical folders before exporting.</p>
+  {% endif %}
+  <div class="table-responsive"><table class="table table-sm">
+    <thead><tr><th>Original path</th><th>Deployment-relative path</th><th>Status</th></tr></thead>
+    <tbody>{% for row in preview.layout.mappings %}<tr>
+      <td class="text-break">{{ row.source.path }}{{ '/' if row.source.directory }}</td>
+      <td class="text-break">{% if row.destination %}{{ row.destination.path }}{{ '/' if row.destination.directory }}{% else %}—{% endif %}</td>
+      <td>{{ row.status.value|capitalize }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% if preview.plan %}
+  <details open><summary>Validated ZIP structure</summary><ul class="archive-list">{% for name in preview.plan.archive_names %}<li>{{ name }}</li>{% endfor %}</ul></details>
+  {% endif %}
+</div>
+{% if review_token %}
+<form method="post" action="{{ url_for('web.project_layout_apply', project_id=project.id) }}">
+  {{ revision(project) }}
+  <input type="hidden" name="schema" value="{{ schema.id }}:{{ schema.version }}">
+  <input type="hidden" name="review_token" value="{{ review_token }}">
+  <textarea name="layout_rules" hidden>{% for rule in preview.rules %}{{ rule.source or '/' }} => {{ rule.destination or '/' }}{{ '\n' if not loop.last }}{% endfor %}</textarea>
+  <label class="d-block mb-3"><input type="checkbox" name="confirm" value="yes" class="form-check-input" required> I approve this layout and want to create a new revision.</label>
+  <button class="btn btn-primary" type="submit">Apply reviewed layout</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}
