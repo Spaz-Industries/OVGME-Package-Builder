@@ -586,6 +586,8 @@ function initDeploymentProgress() {
   const message = byId("deployment-message");
   const cancel = byId("deployment-cancel");
   const back = byId("deployment-return");
+  const reviewLink = byId("deployment-review");
+  let reviewUrl;
   let statusUrl = dialog.dataset.statusUrl;
   let cancelUrl = dialog.dataset.cancelUrl;
   let finished = false;
@@ -603,7 +605,7 @@ function initDeploymentProgress() {
       ? "Original files will be restored." : "Existing files are backed up before installation.";
   }
 
-  function stop(title, detail, success = false) {
+  function stop(title, detail, success = false, redirect = true) {
     finished = true;
     phase.textContent = title;
     message.textContent = detail;
@@ -613,7 +615,11 @@ function initDeploymentProgress() {
     cancel.hidden = true;
     cancel.disabled = true;
     back.hidden = false;
-    if (success) window.location.assign(dialog.dataset.homeUrl);
+    if (!success && operation === "remove" && reviewUrl) {
+      reviewLink.href = reviewUrl;
+      reviewLink.hidden = false;
+    }
+    if (success && redirect) window.location.assign(dialog.dataset.homeUrl);
   }
 
   function update(job) {
@@ -621,7 +627,7 @@ function initDeploymentProgress() {
     if (job.state !== "running") {
       const title = label() + " " + {succeeded: "complete", cancelled: "cancelled",
         failed: "failed"}[job.state];
-      stop(title, job.message, job.state === "succeeded");
+      stop(title, job.message, job.state === "succeeded", !job.recovery_path);
       return;
     }
     phase.textContent = job.phase;
@@ -687,14 +693,16 @@ function initDeploymentProgress() {
       if (review && !review.value) return;
       const body = new FormData(form);
       prepare(form.dataset.operation);
+      reviewUrl = form.dataset.removalReview;
       const trigger = document.querySelector('[data-mod-trigger="' + form.dataset.modForm + '"]');
       for (const control of [trigger, form.querySelector('[type="submit"]')]) {
+        if (!control) continue;
         control.disabled = true;
         control.classList.remove("btn-success", "btn-danger", "btn-outline-danger");
         control.classList.add("btn-secondary");
         control.textContent = operation === "remove" ? "Removing…" : "Deploying…";
       }
-      form.closest("dialog").close();
+      form.closest("dialog")?.close();
       openDialog(dialog.id);
       try {
         const response = await fetch(form.action, {
