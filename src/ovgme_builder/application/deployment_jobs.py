@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from logging import getLogger
+from pathlib import Path
 from threading import Lock, Thread
 from uuid import UUID, uuid4
 
@@ -55,6 +56,7 @@ class JobSnapshot:
     can_cancel: bool = True
     cancel_requested: bool = False
     message: str = ""
+    recovery_path: str = ""
 
 
 class JobControl(DeploymentProgress):
@@ -121,10 +123,15 @@ class JobControl(DeploymentProgress):
                 current_file="",
             )
 
-    def finish(self, state: str, message: str) -> None:
+    def finish(self, state: str, message: str, recovery_path: str = "") -> None:
         with self._lock:
             self._state = replace(
-                self._state, state=state, can_cancel=False, message=message, current_file=""
+                self._state,
+                state=state,
+                can_cancel=False,
+                message=message,
+                current_file="",
+                recovery_path=recovery_path,
             )
 
 
@@ -173,18 +180,22 @@ class DeploymentJobs:
             ),
         )
 
-    def start_removal(self, project_id: UUID, identity: UUID) -> JobSnapshot:
+    def start_removal(
+        self, project_id: UUID, identity: UUID, *, expected_review: str | None = None
+    ) -> JobSnapshot:
         return self._start(
             project_id,
             JobOperation.REMOVE,
-            lambda progress: self._service.remove(project_id, identity, progress),
+            lambda progress: self._service.remove(
+                project_id, identity, progress, expected_review=expected_review
+            ),
         )
 
     def _start(
         self,
         project_id: UUID,
         operation: JobOperation,
-        work: Callable[[DeploymentProgress], None],
+        work: Callable[[DeploymentProgress], Path | None],
     ) -> JobSnapshot:
         with self._lock:
             if self._active() is not None:
@@ -202,10 +213,10 @@ class DeploymentJobs:
 
     @staticmethod
     def _run(
-        job: JobControl, operation: JobOperation, work: Callable[[DeploymentProgress], None]
+        job: JobControl, operation: JobOperation, work: Callable[[DeploymentProgress], Path | None]
     ) -> None:
         try:
-            work(job)
+            recovery = work(job)
         except DeploymentCancelled as error:
             job.finish("cancelled", str(error))
         except (PackageError, OSError) as error:
@@ -216,4 +227,7 @@ class DeploymentJobs:
                 "failed", f"{operation.label} interrupted. Reload projects and check for recovery."
             )
         else:
-            job.finish("succeeded", operation.success_message)
+            message = operation.success_message
+            if recovery is not None:
+                message += f" External changes saved to: {recovery}"
+            job.finish("succeeded", message, str(recovery) if recovery else "")
