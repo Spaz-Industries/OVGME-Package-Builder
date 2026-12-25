@@ -11,16 +11,17 @@
 <p class="text-body-secondary">Retained snapshots since history was enabled. Restoring a revision creates a new revision; installed files and current destination settings remain unchanged.</p>
 <div class="table-responsive">
   <table class="table table-hover align-middle">
-    <thead><tr><th>Revision</th><th>Package</th><th>Version</th><th>Saved (UTC)</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Revision</th><th>Package</th><th>Version</th><th>Layout schema</th><th>Saved (UTC)</th><th>Actions</th></tr></thead>
     <tbody>
       {% for item in history.revisions %}
       <tr>
         <td>{{ item.revision }} {% if item.revision == project.revision %}<span class="badge text-bg-success">Current</span>{% endif %}</td>
         <td>{{ item.metadata.name }}</td><td>{{ item.metadata.version or '—' }}</td>
+        {% set schema = history.schemas.get(item.revision) %}<td>{{ schema.label ~ ' · v' ~ schema.version if schema else 'Unassigned' }}</td>
         <td><time datetime="{{ item.updated_at.isoformat() }}">{{ item.updated_at.strftime('%Y-%m-%d %H:%M:%S') }}</time></td>
         <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.review_revision', project_id=project.id, revision=item.revision) }}">{{ 'View' if item.revision == project.revision else 'Compare / restore' }}</a> <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.template_save_page', project_id=project.id, revision=item.revision) }}">Save as template</a></td>
       </tr>
-      {% else %}<tr><td colspan="5">No revisions on this page.</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="6">No revisions on this page.</td></tr>{% endfor %}
     </tbody>
   </table>
 </div>
