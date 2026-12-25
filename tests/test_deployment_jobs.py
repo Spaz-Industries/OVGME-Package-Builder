@@ -452,3 +452,82 @@ def test_async_deploy_rejects_stale_review(setup_job: Setup) -> None:
     assert service.list() == {}
     assert (destination / "a.txt").read_bytes() == b"external"
     assert not (destination / "b.txt").exists()
+
+
+def test_reviewed_removal_job(setup_job: Setup) -> None:
+    import json
+
+    client, root, project, service = setup_job
+    service.deploy(project.id, project.revision)
+    item = service.list()[project.id]
+    a, b = root / "a.txt", root / "b.txt"
+    a.write_bytes(b"external replacement")
+    b.write_bytes(b"external addition")
+    (root / "unrelated.txt").write_bytes(b"keep")
+    review = service.removal_review(project.id, item.id)
+    assert [(c.path, c.missing, c.restores_original) for c in review.conflicts] == [
+        ("a.txt", False, True),
+        ("b.txt", False, False),
+    ]
+    route = f"/projects/{project.id}"
+    assert b"Review conflicts" in client.get("/").data
+    response = client.get(f"{route}/removal-review/{item.id}")
+    assert response.status_code == 200
+    assert b"Back up changes and remove" in response.data
+    assert review.token.encode() in response.data
+    b.write_bytes(b"later edit")
+    form = {"confirm": "yes", "deployment_id": str(item.id), "removal_review": review.token}
+    headers = {**HEADERS, "X-CSRF-Token": token(client)}
+    response = client.post(route + "/undeploy", data=form, headers=headers)
+    assert response.status_code == 202
+    assert terminal(client, response.json)["state"] == "failed"
+    assert a.read_bytes() == b"external replacement"
+    assert b.read_bytes() == b"later edit"
+    assert service.list()[project.id].state == DeploymentState.DEPLOYED
+    form["removal_review"] = service.removal_review(project.id, item.id).token
+    response = client.post(route + "/undeploy", data=form, headers=headers)
+    assert response.status_code == 202
+    result = terminal(client, response.json)
+    assert result["state"] == "succeeded", result
+    recovery = Path(result["recovery_path"])
+    assert (recovery / "files/a.txt").read_bytes() == b"external replacement"
+    assert (recovery / "files/b.txt").read_bytes() == b"later edit"
+    manifest = json.loads((recovery / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["deployment_id"] == item.id.hex
+    assert a.read_bytes() == b"original"
+    assert not b.exists()
+    assert (root / "unrelated.txt").read_bytes() == b"keep"
+    assert service.list() == {}
+    service.deploy(project.id, project.revision)
+    service.remove(project.id, service.list()[project.id].id)
+    assert (recovery / "files/b.txt").read_bytes() == b"later edit"
+
+
+def test_reviewed_removal_cancel_preserves_external_bytes(setup_job: Setup) -> None:
+    client, root, project, service = setup_job
+    service.deploy(project.id, project.revision)
+    item = service.list()[project.id]
+    (root / "a.txt").write_bytes(b"changed")
+    (root / "b.txt").write_bytes(b"also changed")
+    review = service.removal_review(project.id, item.id)
+
+    class CancelAtCommit(DeploymentProgress):
+        def commit(self) -> None:
+            raise DeploymentCancelled("Cancelled")
+
+    from ovgme_builder.domain.paths import PackageError
+
+    with pytest.raises(DeploymentCancelled, match="Previous file state restored"):
+        service.remove(project.id, item.id, CancelAtCommit(), expected_review=review.token)
+    assert (root / "a.txt").read_bytes() == b"changed"
+    assert (root / "b.txt").read_bytes() == b"also changed"
+    assert service.list()[project.id].state == DeploymentState.DEPLOYED
+    with pytest.raises(PackageError, match="changed outside"):
+        service.remove(project.id, item.id)
+    response = client.post(
+        f"/projects/{project.id}/undeploy",
+        data={"confirm": "yes", "deployment_id": str(item.id), "removal_review": review.token},
+        headers={"X-CSRF-Token": token(client)},
+    )
+    assert response.status_code == 303
+    assert service.list() == {}
