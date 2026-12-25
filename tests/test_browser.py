@@ -752,3 +752,48 @@ def test_schema_repair_import_to_download(live_url: str, tmp_path: Path) -> None
                 assert zipped.read("F-8E-Crusader/entry.lua") == b"original"
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_editor_review_and_apply_schema(live_url: str, tmp_path: Path) -> None:
+    from zipfile import ZipFile
+
+    folder = tmp_path / "Jet"
+    folder.mkdir()
+    (folder / "entry.lua").write_bytes(b"original")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("button", name="+ New project").click()
+            dialog = page.get_by_role("dialog", name="Create project")
+            dialog.get_by_label("Package name").fill("Jet")
+            dialog.get_by_label("Destination profile").select_option("saved_games")
+            dialog.get_by_role("button", name="Create project").click()
+            page.locator("#folder-picker").set_input_files(str(folder))
+            expect(page.get_by_text("Revision 2", exact=True)).to_be_visible()
+            page.get_by_role("link", name="Review layout").click()
+            page.get_by_label("Layout schema", exact=True).select_option("builtin-dcs-aircraft:1")
+            page.get_by_role("button", name="Preview layout").click()
+            expect(page.get_by_text("Mapping needs attention.")).to_be_visible()
+            expect(page.get_by_role("button", name="Apply reviewed layout")).to_have_count(0)
+            page.get_by_role("button", name="Use suggested mapping").click()
+            page.get_by_role("button", name="Preview layout").click()
+            expect(page.get_by_text("Jet/Mods/aircraft/Jet/entry.lua", exact=True)).to_be_visible()
+            page.get_by_label("I approve this layout and want to create a new revision.").check()
+            page.get_by_role("button", name="Apply reviewed layout").click()
+            expect(page.get_by_text("Revision 3", exact=True)).to_be_visible()
+            expect(page.get_by_text("DCS Aircraft (Saved Games) · v1", exact=True)).to_be_visible()
+            with page.expect_download() as result:
+                page.get_by_role("button", name="Download ZIP").click()
+            output = tmp_path / "corrected.zip"
+            result.value.save_as(output)
+            with ZipFile(output) as zipped:
+                assert zipped.read("Jet/Mods/aircraft/Jet/entry.lua") == b"original"
+            page.get_by_role("link", name="Revision history").click()
+            expect(page.get_by_role("cell", name="DCS Aircraft (Saved Games) · v1")).to_be_visible()
+        finally:
+            browser.close()
