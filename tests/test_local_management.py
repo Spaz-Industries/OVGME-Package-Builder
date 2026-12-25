@@ -575,3 +575,23 @@ def test_restore_revision_keeps_deployment_and_original_backup(workspace: Worksp
     service.remove(installed.id, record.id)
     assert original.read_bytes() == b"original"
     assert not (root / "Mods/new.txt").exists()
+
+
+def test_review_missing_original_parent(workspace: Workspace) -> None:
+    _, root, projects, deploy, _ = workspace
+    (root / "Mods").mkdir()
+    (root / "Mods/original.txt").write_bytes(b"original")
+    project = project_with_files(projects, root)
+    deploy.deploy(project.id, project.revision)
+    item = deploy.list()[project.id]
+    (root / "Mods/original.txt").unlink()
+    (root / "Mods/new.txt").unlink()
+    (root / "Mods").rmdir()
+    review = deploy.removal_review(project.id, item.id)
+    assert len(review.conflicts) == 1
+    assert review.conflicts[0].missing and review.conflicts[0].restores_original
+    recovery = deploy.remove(project.id, item.id, expected_review=review.token)
+    assert recovery is not None and (recovery / "manifest.json").is_file()
+    assert (root / "Mods/original.txt").read_bytes() == b"original"
+    assert not (root / "Mods/new.txt").exists()
+    assert deploy.list() == {}
