@@ -174,7 +174,7 @@ def test_v4_migration_keeps_revisions_and_deployment(tmp_path: Path) -> None:
     assert deploy.list() == {project.id: installed}
     assert (root / "file.txt").read_bytes() == b"mod"
     with connect(db_path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 8
 
 
 def test_tampered_stored_path_is_not_instantiated(tmp_path: Path) -> None:
