@@ -18,6 +18,7 @@ from ovgme_builder.domain.project import (
     ProjectNotFound,
     RevisionConflict,
 )
+from ovgme_builder.domain.schemas import BUILTIN_SCHEMAS, PackageSchema, SchemaConflict
 from ovgme_builder.domain.templates import PackageTemplate, TemplateNotFound, TemplateSummary
 from ovgme_builder.infrastructure.filesystem import directory_chain, safe_stat
 from ovgme_builder.infrastructure.sqlite_schemas import (
@@ -26,7 +27,7 @@ from ovgme_builder.infrastructure.sqlite_schemas import (
     create_schemas,
 )
 
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 _TARGET_VALUES = ", ".join(f"'{profile.value}'" for profile in TargetProfile)
 _CREATE_PROJECTS = f"""
 CREATE TABLE projects (
@@ -220,6 +221,22 @@ class SQLiteProjectRecords:
 
         self._record_revision(project)
 
+    def record_schema(
+        self, project: Project, schema: PackageSchema, provenance: dict[str, object]
+    ) -> None:
+        # Validate the pinned definition in the same IMMEDIATE transaction as publication.
+        if schema.builtin:
+            valid = schema in BUILTIN_SCHEMAS
+        else:
+            valid = SQLiteSchemaRecords(self._db).get(schema.id, schema.version) == schema
+        if not valid:
+            raise SchemaConflict("Schema definition changed; start a new review")
+        self._db.execute(
+            "INSERT INTO project_revision_schemas "
+            "(project_id, revision, schema_id, schema_version, provenance) VALUES (?, ?, ?, ?, ?)",
+            (project.id.hex, project.revision, schema.id, schema.version, json.dumps(provenance)),
+        )
+
     def update(self, project: Project, expected_revision: int) -> None:
         result = self._db.execute(
             "UPDATE projects SET name=?, target=?, version=?, description=?, author=?, "
@@ -367,14 +384,18 @@ class SQLiteProjectRepository:
                 if version in (1, 2):
                     _create_workspace(connection)
                 _create_revisions(connection)
-            elif version not in (4, 5, 6, _SCHEMA_VERSION):
+            elif version not in (4, 5, 6, 7, _SCHEMA_VERSION):
                 raise PackageError(f"Unsupported project database schema version: {version}")
             if version < 5:
                 _create_templates(connection)
             if version < 6:
                 create_schemas(connection)
-            if version < _SCHEMA_VERSION:
+            if version < 7:
                 add_schema_lifecycle(connection)
+            if version < _SCHEMA_VERSION:
+                connection.execute(
+                    "ALTER TABLE project_revision_schemas ADD COLUMN provenance TEXT"
+                )
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     @contextmanager
