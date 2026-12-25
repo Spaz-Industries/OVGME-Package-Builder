@@ -51,11 +51,12 @@ from ovgme_builder.domain.project import (
     RevisionConflict,
 )
 from ovgme_builder.domain.repair import metadata_candidates, plan_repair
+from ovgme_builder.domain.schema_mapping import RootMapping
 from ovgme_builder.domain.schemas import PackageSchema, SchemaConflict, SchemaNotFound
 from ovgme_builder.domain.templates import TEMPLATE_LABEL_LIMIT
 from ovgme_builder.domain.upload import UploadFile
 from ovgme_builder.infrastructure.filesystem import copy_exact, hash_file, scan_payload
-from ovgme_builder.infrastructure.repair_archive import inspect_repair
+from ovgme_builder.infrastructure.repair_archive import inspect_repair, payload_fingerprint
 from ovgme_builder.infrastructure.update_source import stage_files, stage_zip
 
 bp = Blueprint("web", __name__)
@@ -649,7 +650,7 @@ def repair_mapping(key: str) -> str:
     assert stage.details is not None
     diagnosis = stage.details
     previous = stage.preview
-    metadata = previous.plan.metadata if previous else diagnosis.canonical
+    metadata = previous.metadata if previous else diagnosis.canonical
     if metadata is None:
         try:
             metadata = PackageMetadata(Path(diagnosis.filename).stem, TargetProfile.GENERIC)
@@ -663,7 +664,36 @@ def repair_mapping(key: str) -> str:
         metadata=metadata,
         candidates=metadata_candidates(stage.entries),
         previous=previous,
+        schemas=_schemas().list(),
     )
+
+
+def _repair_schema() -> PackageSchema | None:
+    selected = request.form.get("schema", "")
+    if not selected:
+        return None
+    try:
+        schema_id, version = selected.split(":")
+        return _schemas().get(schema_id, int(version))
+    except ValueError as error:
+        # PackageError is a ValueError; retain catalog diagnostics.
+        if isinstance(error, PackageError):
+            raise
+        raise PackageError("Select a valid schema version") from error
+
+
+def _repair_rules() -> tuple[RootMapping, ...]:
+    lines = [line for line in request.form.get("layout_rules", "").splitlines() if line.strip()]
+    _limits().check_count(len(lines))
+    rules = []
+    for line in lines:
+        source, separator, destination = line.partition(" => ")
+        if not separator or not source or not destination:
+            raise PackageError("Use one mapping per line: source => destination ( / means root)")
+        rules.append(
+            RootMapping("" if source == "/" else source, "" if destination == "/" else destination)
+        )
+    return tuple(rules)
 
 
 @bp.post("/repair/<key>/map")
@@ -673,6 +703,8 @@ def repair_map(key: str) -> Response:
         raise PackageError("Choose the archive root explicitly")
     with _repairs().mapping(_csrf_token(), _REPAIR_ID, key) as stage:
         stage.phase("Preparing repaired package preview")
+        assert stage.details is not None
+        schema = _repair_schema()
         stage.preview = plan_repair(
             stage.entries,
             "" if source == "/" else source,
@@ -680,7 +712,15 @@ def repair_map(key: str) -> Response:
             _metadata(),
             _limits(),
             _destination(),
+            schema=schema,
+            rules=_repair_rules(),
+            filename=stage.details.filename,
+            source_digest=stage.details.archive_sha256,
         )
+        if schema is not None and stage.preview.plan is not None:
+            stage.preview = replace(
+                stage.preview, payload_digest=payload_fingerprint(stage.root, stage.entries, stage)
+            )
     return _mutation_response(url_for("web.repair_review", key=key))
 
 
@@ -697,6 +737,14 @@ def repair_apply(key: str) -> Response:
         _csrf_token(), _REPAIR_ID, key, request.form.get("preview_key", "")
     ) as stage:
         assert stage.preview is not None
+        stage.preview.require_plan()
+        actual = tuple(sorted(scan_payload(stage.root, _limits()), key=lambda entry: entry.path))
+        if actual != stage.entries:
+            raise PackageError("Staged archive contents changed; start a new review")
+        if stage.preview.payload_digest and (
+            payload_fingerprint(stage.root, actual, stage) != stage.preview.payload_digest
+        ):
+            raise PackageError("Staged archive bytes changed; start a new review")
         project = _projects().repair_package(
             stage.root, stage.preview, stage, destination=stage.preview.destination
         )
