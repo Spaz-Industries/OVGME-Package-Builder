@@ -11,7 +11,7 @@ from ovgme_builder.application.workspace import (
     WorkspaceRepository,
 )
 from ovgme_builder.domain.comparison import Comparison, review_token
-from ovgme_builder.domain.deployment import Deployment, DeploymentState
+from ovgme_builder.domain.deployment import Deployment, DeploymentState, RemovalReview
 from ovgme_builder.domain.deployment_progress import (
     NO_PROGRESS,
     DeploymentCancelled,
@@ -224,17 +224,26 @@ class DeploymentService:
                 raise DeploymentCancelled(failure or "Deployment cancelled.")
         return failure
 
+    def removal_review(self, project_id: UUID, identity: UUID) -> RemovalReview:
+        with self._repository.transaction() as records:
+            return self._files.review_restore(_exact(records, project_id, identity))
+
     def remove(
-        self, project_id: UUID, identity: UUID, progress: DeploymentProgress = NO_PROGRESS
-    ) -> None:
+        self,
+        project_id: UUID,
+        identity: UUID,
+        progress: DeploymentProgress = NO_PROGRESS,
+        *,
+        expected_review: str | None = None,
+    ) -> Path | None:
         progress.checkpoint()
         with self._repository.transaction() as records:
             item = _exact(records, project_id, identity)
-            self._files.verify_restore(item, progress)
+            self._files.verify_restore(item, progress, expected_review=expected_review)
             progress.checkpoint()
             previous_state = item.state
             records.deployment_state(item, DeploymentState.REMOVING)
-        self._restore(project_id, identity, previous_state, progress)
+        return self._restore(project_id, identity, previous_state, progress, expected_review)
 
     def _restore(
         self,
@@ -242,7 +251,8 @@ class DeploymentService:
         identity: UUID,
         previous_state: DeploymentState,
         progress: DeploymentProgress,
-    ) -> None:
+        expected_review: str | None,
+    ) -> Path | None:
         failure = None
         cancelled = False
         changes = RemovalChanges()
@@ -250,7 +260,7 @@ class DeploymentService:
             item = _exact(records, project_id, identity)
             try:
                 progress.checkpoint()
-                self._files.restore(item, progress, changes)
+                self._files.restore(item, progress, changes, expected_review=expected_review)
                 progress.commit()
             except DeploymentCancelled:
                 progress.rollback()
@@ -278,11 +288,14 @@ class DeploymentService:
                 failure = f"Removal interrupted: {error}. Backups retained; retry Remove."
             else:
                 records.delete_deployment(item)
+        if failure and changes.recovery is not None:
+            failure += f" External changes saved to: {changes.recovery}"
         if cancelled:
             raise DeploymentCancelled(failure or "Removal cancelled.")
         if failure is not None:
             raise PackageError(failure)
         self._cleanup(item)
+        return changes.recovery
 
     def _cleanup(self, item: Deployment) -> None:
         try:
