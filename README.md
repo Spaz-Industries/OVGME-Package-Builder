@@ -414,3 +414,25 @@ Phase 4B must address hosted authorization, storage quotas and production deploy
 - [Contributing](CONTRIBUTING.md)
 
 Licensed under the repository's existing MIT license. Compatibility is based on the legacy OvGME user manual; actual client interoperability testing remains a Phase 1 release gate.
+
+
+### Schema-aware ZIP import (BIFROST VECTOR)
+
+Use **Inspect / repair ZIP** on the dashboard (also linked from Import ZIP)
+for ordinary ZIPs or OvGME packages that need correction:
+
+1. Inspect the archive and select the entire archive or a specific payload folder.
+2. Set package metadata and choose a layout schema. The destination profile must
+   match; the base directory remains unchanged.
+3. Preview the layout. If the source contains a bare aircraft directory, a DCS
+   aircraft schema can suggest `/ => Mods/aircraft`. Return to the mapping page
+   and choose **Use suggested mapping**, then preview again. For loose files
+   inside a chosen folder, use an explicit destination such as
+   `/ => Mods/aircraft/MyAircraft`. Mixed layouts support one subtree mapping
+   per line, using `source => destination` relative to the selected root.
+4. Review before/after paths, exclusions and the complete ZIP structure.
+   Only a valid mapping can be approved and used to create a new project.
+5. Select **Download ZIP** in the new project editor.
+
+The original archive is retained untouched by the application, and no files
+are deployed during import. Normal OvGME quick import is still available.
