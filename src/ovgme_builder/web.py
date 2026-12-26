@@ -511,6 +511,7 @@ def editor(project_id: UUID) -> str:
         "editor.html",
         view=view,
         project=view.project,
+        deployment=_deployments().list().get(project_id),
         entries=[asdict(entry) for entry in view.entries],
         file_count=sum(not entry.directory for entry in view.entries),
         total_bytes=sum(entry.size for entry in view.entries),
@@ -525,6 +526,7 @@ def project_layout(project_id: UUID) -> str:
         project=view.project,
         schema=view.schema,
         schemas=_schemas().list(),
+        deployment=_deployments().list().get(project_id),
         preview=None,
         review_token="",
     )
@@ -555,6 +557,7 @@ def project_layout_preview(project_id: UUID) -> str:
         project=project,
         schema=schema,
         schemas=_schemas().list(),
+        deployment=_deployments().list().get(project_id),
         preview=preview,
         review_token=review_token,
     )
@@ -571,10 +574,18 @@ def project_layout_apply(project_id: UUID) -> Response:
         )
     except (BadSignature, UnicodeError) as error:
         raise RevisionConflict("Layout review expired or invalid; preview again") from error
-    _projects().apply_layout(
+    updated = _projects().apply_layout(
         project_id, _revision(), _selected_layout_schema(), _repair_rules(), expected
     )
-    return _creation_response(project_id, "Layout saved as a new revision. Nothing was deployed.")
+    deployment = _deployments().list().get(project_id)
+    message = (
+        f"Migrated layout saved as revision {updated.revision}. "
+        f"Active deployment (revision {deployment.revision}) was not modified; "
+        "remove it before deploying the new revision."
+        if deployment is not None
+        else "Layout saved as a new revision. Nothing was deployed."
+    )
+    return _creation_response(project_id, message)
 
 
 def _merges() -> MergeSessions:

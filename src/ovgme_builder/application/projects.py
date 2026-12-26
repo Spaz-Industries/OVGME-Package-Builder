@@ -370,8 +370,6 @@ class ProjectService:
         schema: PackageSchema,
         rules: tuple[RootMapping, ...],
     ) -> RepairPreview:
-        if records.has_deployment(project.id):
-            raise PackageError("Remove the existing deployment before changing the layout schema")
         entries = self._storage.entries(project.payload_id)
         preview = plan_repair(
             entries,
@@ -449,6 +447,7 @@ class ProjectService:
                     **preview.provenance(),
                     "source_project": current.id.hex,
                     "source_revision": revision,
+                    "active_deployment": records.has_deployment(current.id),
                 },
             )
             return updated

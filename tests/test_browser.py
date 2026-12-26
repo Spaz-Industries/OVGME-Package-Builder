@@ -797,3 +797,71 @@ def test_editor_review_and_apply_schema(live_url: str, tmp_path: Path) -> None:
             expect(page.get_by_role("cell", name="DCS Aircraft (Saved Games) · v1")).to_be_visible()
         finally:
             browser.close()
+
+
+@pytest.mark.browser
+def test_migrate_deployed_package_and_safe_redeploy(live_url: str, tmp_path: Path) -> None:
+    destination = tmp_path / "saved_games"
+    destination.mkdir()
+    folder = tmp_path / "Jet"
+    folder.mkdir()
+    (folder / "entry.lua").write_bytes(b"original")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=environ.get("OVGME_TEST_CHROMIUM_EXECUTABLE")
+        )
+        try:
+            page = browser.new_page()
+            page.goto(live_url)
+            page.get_by_role("button", name="+ New project").click()
+            dialog = page.get_by_role("dialog", name="Create project")
+            dialog.get_by_label("Package name").fill("Jet")
+            dialog.get_by_label("Destination profile").select_option("saved_games")
+            dialog.get_by_label("Base directory (optional)").fill(str(destination))
+            dialog.get_by_role("button", name="Create project").click()
+            page.locator("#folder-picker").set_input_files(str(folder))
+            expect(page.get_by_text("Revision 2", exact=True)).to_be_visible()
+
+            # Deploy legacy unwrapped layout from dashboard.
+            page.get_by_role("link", name="← All projects").click()
+            card = page.locator(".project-card").filter(has_text="Jet")
+            card.get_by_role("button", name="Deploy").click()
+            deploy_dialog = page.get_by_role("dialog", name="Deploy mod")
+            expect(deploy_dialog.get_by_text("Review complete")).to_be_visible()
+            deploy_dialog.get_by_role("button", name="Deploy").click()
+            expect(card.get_by_text("Deployed", exact=True)).to_be_visible()
+            assert (destination / "Jet" / "entry.lua").read_bytes() == b"original"
+
+            # Migrate layout while deployed; active deployment stays intact.
+            card.get_by_role("link", name="Open project").click()
+            page.get_by_role("link", name="Review layout").click()
+            expect(page.get_by_text("Active deployment (Revision 2", exact=False)).to_be_visible()
+            page.get_by_label("Layout schema", exact=True).select_option("builtin-dcs-aircraft:1")
+            page.get_by_role("button", name="Preview layout").click()
+            page.get_by_role("button", name="Use suggested mapping").click()
+            page.get_by_role("button", name="Preview layout").click()
+            page.get_by_label("I approve this layout and want to create a new revision.").check()
+            page.get_by_role("button", name="Apply reviewed layout").click()
+            expect(page.get_by_text("Revision 3", exact=True)).to_be_visible()
+            assert (destination / "Jet" / "entry.lua").read_bytes() == b"original"
+            assert not (destination / "Mods" / "aircraft" / "Jet" / "entry.lua").exists()
+
+            # Dashboard shows Project changed; remove old deployment, then deploy migrated revision.
+            page.get_by_role("link", name="← All projects").click()
+            expect(card.get_by_text("Project changed")).to_be_visible()
+            card.get_by_role("button", name="Remove").click()
+            page.get_by_role("dialog", name="Remove mod").get_by_role(
+                "button", name="Remove"
+            ).click()
+            expect(card.get_by_text("Not deployed")).to_be_visible()
+            assert not (destination / "Jet" / "entry.lua").exists()
+
+            card.get_by_role("button", name="Deploy").click()
+            expect(deploy_dialog.get_by_text("Review complete")).to_be_visible()
+            deploy_dialog.get_by_role("button", name="Deploy").click()
+            expect(card.get_by_text("Deployed", exact=True)).to_be_visible()
+            assert (
+                destination / "Mods" / "aircraft" / "Jet" / "entry.lua"
+            ).read_bytes() == b"original"
+        finally:
+            browser.close()

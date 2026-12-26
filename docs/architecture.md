@@ -395,6 +395,23 @@ schema, exact mapping and staged content fingerprints, and rechecked inside
 the publication transaction. Bytes are copied into a private snapshot only
 when paths move; unchanged layouts retain the existing immutable payload.
 Replaying a confirmation or changing the source or mapping fails closed.
-Active deployments block schema changes; removing a deployment still uses the
-original journal. Phase 4 will add the dedicated legacy migration and
-re-deployment experience.
+Active deployments remain untouched during layout migration; removing a
+deployment always uses the original committed journal.
+
+### Existing-package migration and safe re-deployment — Epic #44, Phase 4
+
+Existing projects (both undeployed and deployed) may be explicitly migrated
+through the Review layout flow using the same schema selection, before/after
+mapping preview, conflict checks and signed confirmation. Applying a migration
+publishes a new retained revision (`revision + 1`) with pinned schema metadata
+and mapping provenance (recording whether an active deployment existed at
+migration time) without modifying installed files, backups, old manifests or
+the committed deployment journal.
+
+For deployed projects, the original deployment journal remains authoritative
+for removal. Attempting to preview or deploy the newly migrated revision is
+rejected until the active deployment is removed — either through standard
+removal or through the reviewed external-change removal recovery workflow (or
+recovery retry after an interruption). Only after removal succeeds may the user
+separately preview and authorize deployment of the migrated revision, preserving
+all existing backup, conflict, cancellation and rollback safeguards.

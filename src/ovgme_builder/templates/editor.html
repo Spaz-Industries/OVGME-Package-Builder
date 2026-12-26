@@ -64,6 +64,9 @@
         {% if view.schema %}<p class="small text-body-secondary mb-1">{{ view.schema.label }} · v{{ view.schema.version }}</p>
         <p class="small text-body-secondary mb-0">Required path: <code>{{ view.schema.prefix or '(unchanged)' }}</code></p>
         {% else %}<p class="small text-body-secondary mb-0">Unassigned — generic layout.</p>{% endif %}
+        {% if deployment and deployment.revision != project.revision %}
+        <p class="small text-warning mt-2 mb-0">Active deployment is revision {{ deployment.revision }}; <a href="{{ url_for('web.home') }}">remove it on the dashboard</a> before deploying revision {{ project.revision }}.</p>
+        {% endif %}
       </section>
       <form method="post" action="{{ url_for('web.metadata', project_id=project.id) }}">{{ revision(project) }}{{ metadata_fields(project.metadata, 'edit', project.destination) }}<button class="btn btn-primary w-100" type="submit">Save properties</button></form>
       <section class="preview-section" aria-labelledby="preview-title">
