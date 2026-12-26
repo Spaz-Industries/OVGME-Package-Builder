@@ -39,6 +39,7 @@
             {% else %}<span class="badge text-bg-warning">Recovery required</span>{% endif %}
             <span class="text-body-secondary small">Revision {{ deployment.revision }}{% if deployment.version %} · Version {{ deployment.version }}{% endif %}</span>
             <div class="text-body-secondary small destination-label">{{ deployment.root }}</div>
+            {% if deployment.revision != project.revision %}<div class="small text-warning">Remove active deployment before deploying revision {{ project.revision }}.</div>{% endif %}
           {% else %}
             <span class="badge text-bg-secondary">Not deployed</span>
             {% if project.destination.root %}<div class="text-body-secondary small destination-label">{{ project.destination.root }}</div>{% endif %}

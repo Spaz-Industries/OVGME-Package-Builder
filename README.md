@@ -452,5 +452,8 @@ folders added or merged into a schema-bound package must use canonical
 deployment-relative paths; an invalid edit is rejected without publishing,
 and already-canonical ZIP updates are not prefixed again. The editor and
 revision history show the pinned schema version. Export and deployment use
-the same retained tree. Remove an active deployment before changing its
-package layout; nothing is deployed by the layout review.
+the same retained tree. Existing deployed projects can also be migrated via
+**Review layout**: applying creates a new corrected revision without altering
+installed files, backups or the active deployment journal. Remove the active
+deployment (or complete reviewed external-change removal recovery) from the
+dashboard before separately previewing and deploying the migrated revision.

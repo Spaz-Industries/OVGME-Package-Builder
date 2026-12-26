@@ -5,7 +5,18 @@
 <a class="back-link small" href="{{ url_for('web.editor', project_id=project.id) }}">← Open project</a>
 <h1 class="mt-2">Review package layout</h1>
 <p class="text-body-secondary">{{ project.metadata.name }} · Revision {{ project.revision }} · {{ project.metadata.target.label }}</p>
-<p>Choose a schema and preview its mapping. Applying creates a new retained revision without changing your destination directory or installed files. Remove any active deployment before changing the schema.</p>
+<p>Choose a schema and preview its mapping. Applying creates a new retained revision without changing your destination directory, installed files, or active deployment journal.</p>
+{% if deployment %}
+<div class="alert alert-warning" role="status">
+  <strong>Active deployment (Revision {{ deployment.revision }} · {{ 'Deployed' if deployment.state.value == 'deployed' else 'Recovery required' }})</strong>
+  <div class="small destination-label mt-1">{{ deployment.root }}</div>
+  <p class="small mb-2 mt-1">Migrating this project creates a new corrected revision and leaves installed files and the authoritative removal journal untouched. Remove the active deployment (or review external-change conflicts) before separately previewing and deploying the migrated revision.</p>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.removal_review', project_id=project.id, identity=deployment.id) }}">Review removal conflicts</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('web.home') }}">Open dashboard</a>
+  </div>
+</div>
+{% endif %}
 <form method="post" action="{{ url_for('web.project_layout_preview', project_id=project.id) }}" class="card p-3 mb-3">
   {{ revision(project) }}
   <label class="form-label" for="project-schema">Layout schema</label>

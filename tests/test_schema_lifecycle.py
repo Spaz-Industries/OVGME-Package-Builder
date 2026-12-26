@@ -312,7 +312,9 @@ def test_export_compare_deploy_and_remove_share_canonical_tree(
     deploy.deploy(pid, 1, expected_review=review.token)
     assert live.read_bytes() == b"original"
     assert not (root / "Jet").exists()
-    assert client.post(url + "/layout/preview", data=layout_data(csrf, 1)).status_code == 400
+    deployed_preview = client.post(url + "/layout/preview", data=layout_data(csrf, 1))
+    assert deployed_preview.status_code == 200
+    assert b"Active deployment" in deployed_preview.data
     journal = deploy.list()[pid]
     current = service_.update(
         pid,
